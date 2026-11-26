@@ -1,0 +1,525 @@
+# Bank Card Management API — Design
+
+Status: **draft**, written section by section during phase 0 and approved as a whole at the end of the phase.
+
+A section marked *reviewed* is frozen: it changes only together with a row in the decision log (§15) that is marked *Changed* and says what changed and why. The rule applies to what the repository already holds; the history before it is in git.
+
+| Section | State |
+|---|---|
+| 1. Goal and scope | to be written |
+| 2. Domain model | **written, reviewed** |
+| 3. Architecture | to be written |
+| 4. HTTP API | started |
+| 5. Security | started |
+| 6. Persistence | started |
+| 7. Configuration and logging | to be written |
+| 8. API documentation | to be written |
+| 9. Build, run, CI | started |
+| 10. Testing strategy | started |
+| 11. Delivery phases | to be written |
+| 12. Requirements traceability | to be written |
+| 13. Revisit triggers | started |
+| 14. Approaches | started |
+| 15. Decision log | started |
+
+## 1. Goal and scope
+
+To be written.
+
+## 2. Domain model
+
+### 2.1 Ubiquitous language
+
+One term per concept, used the same way in code, tests, the API and documents. Framework vocabulary (`enabled`, `principal`, `authority`, `createdAt`, `entity`) stays inside the adapters; the domain speaks the language of banking.
+
+| Term | Meaning |
+|---|---|
+| **User** | An account: username, role and status |
+| **Role** | `ADMIN`, a bank employee, or `USER`, a customer |
+| **User status** | `ACTIVE` or `SUSPENDED` |
+| **Register** | An admin creates a user |
+| **Suspend / Reactivate** | An admin takes a user's access away and gives it back |
+| **Cardholder** | The user a card is issued to |
+| **Card number** (aka **PAN**) | 16 digits with a valid Luhn check digit. Never leaves the system in full |
+| **Masked number** | `**** **** **** 1234`, the only form of a card number in the API |
+| **Last four** | The last four digits of the card number; the mask and the search use them |
+| **Expiry date** | A month and a year. The card is valid through the last day of that month |
+| **Card state** | What is stored: `ACTIVE` or `BLOCKED` |
+| **Card status** | What is shown: `ACTIVE`, `BLOCKED` or `EXPIRED`, derived from the card state, the expiry date and the business date |
+| **Balance** | The money on the card, never negative |
+| **Issue** | An admin issues a card to a cardholder with an initial balance |
+| **Block / Activate** | An admin moves a card from `ACTIVE` to `BLOCKED` and back |
+| **Close** | An admin closes a card. A closed card no longer exists for anyone; transfers that name it stay in the history |
+| **Transfer** / **Execute** | An executed movement of money between two cards of the same cardholder |
+| **Block request** / **Submit** | A cardholder's request to block one of their cards |
+| **Decision** | The outcome of a block request: **approve**, **reject** or **cancel** |
+| **Business date** | "Today" in the bank's time zone |
+
+Where the domain renames the assignment's words, so a reader of the assignment finds them in the code:
+
+| The assignment says | The domain says |
+|---|---|
+| owner | cardholder |
+| creates a card | issues a card |
+| deletes a card | closes a card |
+| requests blocking | submits a block request |
+| manages users | registers, suspends and reactivates users; changes their role and password |
+
+`version` is not a domain term. It is a technical field for optimistic locking (§2.8).
+
+### 2.2 Value objects
+
+Every value object is an immutable `record` that validates itself in its constructor and never accepts `null`.
+
+**Identifiers**: one type per aggregate, so an identifier of one kind cannot be passed where another is expected.
+
+| Type | Rules |
+|---|---|
+| `UserId`, `CardId`, `TransferId`, `CardBlockRequestId` | Wrap a `UUID`; reject `null` and the nil UUID (shared helper `Ids`); implement `Serializable`, as JPA requires of a primary key class. The application service creates them (UUID version 7); the domain never generates an identifier. How they map is settled by the first test of phase 2 (§2.8) |
+
+**Values**
+
+| Type | Holds | Rules and behavior |
+|---|---|---|
+| `Money` | `BigDecimal`, scale 2 | Not negative and at most `99 999 999 999 999 999.99`, the largest value `NUMERIC(19,2)` holds, so an oversized amount is a 400, never a database error; at most two fraction digits, never rounded (`10.005` is invalid); `plus` (a result above the maximum is an error), `minus` (a negative result is an error), `isZero`, `isPositive`, comparison. The currency is implied (RUB) |
+| `CardNumber` | 16 digits | Format and Luhn check digit; `generate(bin, random)` draws the digits after the bank's prefix and appends the check digit, so the Luhn rule lives in this one type; `lastFour()`, `masked()`. `toString()` returns the mask, so a card number cannot reach a log by accident |
+| `ExpiryDate` | `YearMonth` | `isExpiredOn(LocalDate)`; `defaultFor(issueDate)` is the issue month plus four years |
+| `Username` | string | Normalized to lower case with `Locale.ROOT` (a locale-sensitive conversion turns `I` into a dotless `ı` under a Turkish locale), then 3 to 50 characters from `[a-z0-9._-]`. `Admin` and `admin` are the same user; the login normalizes through the same type |
+| `PasswordHash` | string | Not blank. `toString()` hides the value. The domain never hashes or compares passwords; the security adapter does |
+
+**Event times**: one type per business event, so one moment cannot be assigned to another.
+
+| Type | Event |
+|---|---|
+| `sealed interface EventTime` | The common contract: `Instant value()`, `isBefore(EventTime)`. The list of permitted types is closed |
+| `RegisteredAt`, `IssuedAt`, `ClosedAt`, `ExecutedAt`, `RequestedAt`, `DecidedAt` | A user registered, a card issued, a card closed, a transfer executed, a block request submitted, a block request decided |
+
+**Composite**
+
+| Type | Holds | Why |
+|---|---|---|
+| `Decision` | `outcome` (`APPROVED`, `REJECTED` or `CANCELLED`), `decidedBy: UserId`, `decidedAt: DecidedAt` | A decision exists whole or not at all, so a request cannot be "approved" without a decider or a time |
+
+**Enumerations**: `Role`, `UserStatus`, `CardState`, `CardStatus` (derived), `Outcome`, `BlockRequestStatus` (derived).
+
+### 2.3 Aggregates
+
+Four aggregates and one domain service, `FundsTransfer`. Aggregates refer to each other only by typed identifier, never by object reference.
+
+An aggregate whose rules decide whether another aggregate may come into being creates it (aggregate as factory): a user issues their card, a card submits its block request. The created aggregate's own factory is package-private in `entity`, so the application service cannot skip the owner's checks, and no domain method relies on "the service has checked".
+
+Creating changes the owner even though none of its fields does: its rules allowed the new aggregate. Optimistic locking only checks rows that are written, so an owner that is merely read would let a concurrent change slip past (write skew under PostgreSQL's default `READ COMMITTED`):
+
+- admin A promotes user X after checking X holds no open card, while admin B issues X a card because X is still a `USER`; neither transaction writes the other's row, both commit, and an admin holds a card;
+- a cardholder submits a block request on an active card while an admin closes that card and cancels the requests it can see; a pending request is left on a closed card;
+- an admin suspends X while another issues X a card; a suspended user receives a card.
+
+So the application service loads the owner with `LockModeType.OPTIMISTIC_FORCE_INCREMENT`: `User` for `issueCard`, `Card` for `requestBlock`. The owner's version grows at commit, the concurrent change meets a stale version, and one of the two transactions gets 409 instead of a broken invariant. It is one `@Lock` on a repository method and needs no lock ordering. A race test for each case is part of phases 4 and 6.
+
+#### User
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | `UserId` | |
+| `username` | `Username` | Unique; never changes after registration |
+| `passwordHash` | `PasswordHash` | |
+| `role` | `Role` | |
+| `status` | `UserStatus` | |
+| `registeredAt` | `RegisteredAt` | |
+| `version` | `Long` | Technical (§2.8) |
+
+| Method | Requires | Otherwise |
+|---|---|---|
+| `register(id, username, passwordHash, role, now)` | valid value objects | invalid |
+| `issueCard(cardId, number, expiryDate?, initialBalance, now, today)` returns `Card` | role is `USER`; status is `ACTIVE` | conflict (`CardholderNotCustomer`, `CardholderNotActive`) |
+| `changeRole(role)` | — sets the value; the same role again changes nothing | — |
+| `changePassword(passwordHash)` | — sets the value | — |
+| `suspend()` | status is `ACTIVE` | conflict |
+| `reactivate()` | status is `SUSPENDED` | conflict |
+
+`changeRole` and `changePassword` set a value; they are not lifecycle transitions. Setting the role a user already has is allowed and changes nothing, matching HTTP `PUT`. The strict rule of #22, where an action invalid in the current state is a conflict, applies to lifecycle actions: `block`, `activate`, `suspend`, `reactivate`, `close` and the decisions on a block request.
+
+Rules that span users, checked by the application service because they need the repository. The role rules below fire only when the role actually changes; setting `ADMIN` on an admin neither checks for the last admin nor takes its lock.
+
+- An admin cannot suspend or demote themselves.
+- The last `ACTIVE` admin cannot be suspended or demoted. The service locks the admins' rows (`FOR UPDATE`) while it checks, so two admins cannot demote each other at the same moment.
+- A user who holds an open card cannot be promoted to `ADMIN` (conflict, `UserHoldsCards`). Demotion to `USER` has no condition.
+
+Roles have no hierarchy: an `ADMIN` is a bank employee, not a customer with extra rights. Only a `USER` holds cards and uses the cardholder's endpoints; an admin can issue no card to themselves or to another admin, which also separates duties, since an admin sets the initial balance. Together with the promotion rule, "only customers hold cards" holds at all times, not only at issue.
+
+Suspending a user does not touch their cards; an admin can still manage them.
+
+#### Card
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | `CardId` | |
+| `cardholderId` | `UserId` | |
+| `number` | `CardNumber` | Encrypted at rest (§5) |
+| `lastFour` | string | Copied from the number at issue, for the mask and the search |
+| `expiryDate` | `ExpiryDate` | |
+| `state` | `CardState` | |
+| `balance` | `Money` | |
+| `issuedAt` | `IssuedAt` | |
+| `closedAt` | `ClosedAt`, nullable | Set when the card is closed |
+| `version` | `Long` | Technical (§2.8) |
+
+| Method | Requires | Otherwise |
+|---|---|---|
+| `issue(id, cardholderId, number, expiryDate?, initialBalance, now, today)`, package-private, called only by `User.issueCard` | expiry date not in the past; `ExpiryDate.defaultFor(today)` when none is given; initial balance not negative | invalid |
+| `status(today)` | — returns `EXPIRED` once the expiry date has passed, otherwise the state. `EXPIRED` wins over `BLOCKED` | — |
+| `block(today)` | status is `ACTIVE` | conflict (`CardNotActive`) |
+| `activate(today)` | status is `BLOCKED` | conflict (`CardNotBlocked`) |
+| `requireDebitable(amount, today)` | status is `ACTIVE`; amount positive and not above the balance | conflict (`CardNotActive`, `InsufficientFunds`) |
+| `requireCreditable(amount, today)` | status is `ACTIVE`; amount positive; the new balance within the `Money` maximum | conflict (`CardNotActive`, `BalanceLimitExceeded`) |
+| `debit(amount, today)` | runs `requireDebitable` first, then changes the balance | as `requireDebitable` |
+| `credit(amount, today)` | runs `requireCreditable` first, then changes the balance | as `requireCreditable` |
+| `requestBlock(requestId, requester, now, today)` returns `CardBlockRequest` | the requester holds the card; status is `ACTIVE` | not found (`CardNotFound`) for another user's card; conflict (`CardNotActive`) |
+| `close(now)` | not closed; balance is zero; `now` not before `issuedAt`. Any status | conflict (`CardHasBalance`) |
+| `isHeldBy(UserId)` | — | — |
+
+- Card numbers are unique. Persistence enforces it with a keyed hash of the number under a unique index (§6); the domain does not know the mechanism.
+- A card number comes from `CardNumber.generate(bin, random)`. The source of randomness is passed in, like time: the domain owns neither the clock nor the random generator. Its type is `java.util.random.RandomGenerator`: production injects a `SecureRandom` bean (which implements it), tests pass `new SplittableRandom(42)`. A `SecureRandom` would not make tests repeatable: the Linux default, `NativePRNG`, only adds a seed to its entropy instead of replaying from it. The bank's prefix (BIN) comes from configuration.
+- The application service checks the keyed hash with `existsByNumberHash` and draws again, up to a fixed number of attempts. It cannot retry after a unique-index violation instead: the failed statement marks the transaction rollback-only. The unique index stays as the guard against a race, answered with 409.
+
+#### Transfer
+
+| Field | Type |
+|---|---|
+| `id` | `TransferId` |
+| `cardholderId` | `UserId` |
+| `fromCardId` | `CardId` |
+| `toCardId` | `CardId` |
+| `amount` | `Money` |
+| `executedAt` | `ExecutedAt` |
+
+- A record of a fact: created only by its package-private factory `Transfer.record(id, cardholderId, fromCardId, toCardId, amount, now)`, which only `FundsTransfer` calls, and never changed afterwards.
+- Invariants: the two cards differ (otherwise invalid, `SameCardTransfer`, checked by `Transfer.requireDifferentCards`); the amount is positive.
+- Only executed transfers are recorded; failed attempts are not.
+
+#### Domain service: FundsTransfer
+
+Moving money changes two `Card` aggregates and belongs to neither, nor to the `Transfer` that records it; it is the textbook domain service (Evans, *Domain-Driven Design*, the funds transfer example). `FundsTransfer` is a stateless class in `entity`, with no Spring and no repository:
+
+```java
+public static Transfer execute(TransferId id, UserId cardholder, Card from, Card to,
+                               Money amount, Instant now, LocalDate today)
+```
+
+It checks everything first and changes state only when nothing can fail any more, so the operation is atomic in memory, not only through a database rollback. "Check, then change" holds inside a domain operation, here and in each aggregate method; where the application service coordinates several aggregates, as in approving a block request, the transaction gives atomicity (§2.7):
+
+1. `Transfer.requireDifferentCards(from, to)` and `Transfer.requirePositive(amount)`;
+2. both cards held by `cardholder`, otherwise not found (`CardNotFound`);
+3. `from.requireDebitable(amount, today)` and `to.requireCreditable(amount, today)`;
+4. only now `from.debit(amount, today)`, then `to.credit(amount, today)`; neither can fail after step 3;
+5. returns `Transfer.record(…)`, whose invariants step 1 has already checked.
+
+`debit` and `credit` run the same checks themselves, so a direct call is still guarded; the checks live in one place.
+
+Every rule of money is therefore covered by plain unit tests on real `Card` objects, with no mocks. Two tests pin the atomicity: a unit test where the credit is refused and neither balance in memory has changed, and an integration test where the credit is refused and neither balance in the database has changed, with no `Transfer` row.
+
+The application service keeps only the technical work:
+
+1. rejects a transfer from a card to itself with `Transfer.requireDifferentCards`, before anything is loaded; checked later, a debit and a credit of one card could fail first with a misleading error such as insufficient funds;
+2. loads and locks both cards in one query that already filters by holder and excludes closed cards, so another user's rows are never locked:
+
+   ```sql
+   SELECT … FROM cards
+   WHERE id IN (:from, :to) AND cardholder_id = :holder AND closed_at IS NULL
+   ORDER BY id
+   FOR UPDATE
+   ```
+
+   PostgreSQL locks the rows in the order it returns them, so `ORDER BY id` keeps two opposite transfers from deadlocking. Fewer than two rows is "not found";
+3. calls `FundsTransfer.execute`, whose ownership check stays as the second line of defense; both lines answer "not found";
+4. saves the `Transfer`.
+
+A transfer changes two aggregates in one transaction. That breaks the "one aggregate per transaction" guideline on purpose: money needs strong consistency, and both cards belong to the same cardholder.
+
+#### CardBlockRequest
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | `CardBlockRequestId` | |
+| `cardId` | `CardId` | |
+| `requestedBy` | `UserId` | |
+| `requestedAt` | `RequestedAt` | |
+| `decision` | `Decision`, nullable | `null` while the request is pending |
+| `version` | `Long` | Technical (§2.8) |
+
+| Method | Requires | Otherwise |
+|---|---|---|
+| `submit(id, cardId, requestedBy, now)`, package-private, called only by `Card.requestBlock` | — the card has checked its holder and status | — |
+| `status()` | — returns `PENDING` without a decision, otherwise the decision's outcome | — |
+| `approve(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`) |
+| `reject(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`) |
+| `cancel(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`) |
+
+- One pending request per card. This rule needs the repository, so the application service checks it before `requestBlock`, and a partial unique index on pending requests guards against a race (§6).
+- `approve`, `reject` and `cancel` record the decision through one private method, `decide(outcome, adminId, now)`.
+- To approve, the application service calls `card.block(today)` first and `request.approve(adminId, now)` second, in one transaction. The card itself then refuses a card that is no longer `ACTIVE`: a request whose card has expired or been blocked meanwhile cannot be approved (409, `CardNotActive`), and the admin can only reject it.
+- Approval coordinates two aggregates, so its atomicity comes from the transaction, the application service being its boundary, not from "check, then change". An integration test pins it: when the second step is refused, the first step's change is not in the database. A unit test cannot show this, because the database provides it, not the domain.
+- When an admin blocks a card directly, its pending request is approved; when an admin closes a card, its pending request is cancelled. Both happen in the same transaction as the card change, in the application service; there are no domain events.
+
+### 2.4 Lifecycles
+
+```
+Card        issue
+              │
+              ▼        block
+           ACTIVE ─────────────► BLOCKED
+              ▲                     │
+              └──────activate───────┘
+
+           expiry date passed (from any state)   ──► EXPIRED   derived, final
+           balance zero       (from any status)  ──► closed    no longer exists
+
+User       ACTIVE ──suspend──► SUSPENDED ──reactivate──► ACTIVE
+
+Block      PENDING ──decide──► APPROVED | REJECTED | CANCELLED   all final
+request
+```
+
+### 2.5 Protecting state
+
+Two threats, each closed by its own layers:
+
+| Threat | Example | Closed by |
+|---|---|---|
+| **Mix-up**: a value lands in a field or parameter meant for another | `submit(cardId, userId, …)` with the arguments swapped; `this.closedAt = this.issuedAt` | Distinct types for identifiers and event times: the code does not compile |
+| **Overwrite**: a field fixed at creation changes later | a second method assigns `issuedAt`; an `UPDATE` rewrites `cardholder_id` | One writer per write-once field; state checks on that writer; `updatable = false` in the mapping; database constraints |
+
+| Rule | How it holds |
+|---|---|
+| A write-once field has exactly one writer | ArchUnit, on bytecode: every field of type `*Id`, `EventTime`, `CardNumber`, `ExpiryDate` or `Username`, and `lastFour`, is written by exactly one method of its class (a factory or an event method) |
+| An event time is made only by its event | ArchUnit: `new IssuedAt(…)` is called only in `Card.issue`, `new ClosedAt(…)` only in `Card.close`, and so on for every `EventTime`; converters and tests are exempt |
+| A mutable field changes only through the aggregate's behavior | No setters; ArchUnit: fields in `entity` are written only by methods of their own class |
+| The domain stays plain Java | ArchUnit: classes in `entity`, `FundsTransfer` included, depend on no Spring type; `jakarta.persistence` and `org.hibernate.annotations` are allowed |
+| The single writer cannot run twice | State checks: closing a closed card or deciding a decided request is a conflict |
+| A refused operation leaves nothing half-done | `FundsTransfer` checks everything before the first change (§2.3); every domain error is unchecked and rolls the whole use case back (§2.7); a unit test and an integration test pin a refused credit |
+| A field fixed at creation never reaches an `UPDATE` | `@Column(updatable = false)` on `id`, `username`, `registeredAt`, `cardholderId`, `number`, `lastFour`, `expiryDate`, `issuedAt`, `executedAt`, `cardId`, `requestedBy`, `requestedAt`. Forbidden on `closedAt` and `decision`: they are written by an `UPDATE` after creation |
+| Invalid combinations cannot be represented | `Decision` exists whole or not at all; `EXPIRED` cannot be stored |
+| `version` is never written by code | Only Hibernate writes it, through reflection; ArchUnit: zero writers |
+| Mapping to DTOs loses nothing silently | MapStruct with `unmappedTargetPolicy = ERROR` |
+| Last line of defense | Database constraints repeat the invariants (§6), for example `balance >= 0`, `closed_at >= issued_at`, `decided_at >= requested_at` |
+
+Every event time and every identifier reference maps through one abstract converter, so each concrete converter is three lines:
+
+```java
+public abstract class EventTimeConverter<T extends EventTime> implements AttributeConverter<T, Instant> {
+    private final Function<Instant, T> wrap;
+
+    protected EventTimeConverter(Function<Instant, T> wrap) { this.wrap = wrap; }
+
+    @Override public Instant convertToDatabaseColumn(T time) { return time == null ? null : time.value(); }
+    @Override public T convertToEntityAttribute(Instant value) { return value == null ? null : wrap.apply(value); }
+}
+
+@Converter(autoApply = true)
+public final class IssuedAtConverter extends EventTimeConverter<IssuedAt> {
+    public IssuedAtConverter() { super(IssuedAt::new); }
+}
+```
+
+Hibernate must resolve `T` through the subclass; the first integration test of phase 2 checks it (§2.8).
+
+The limit, stated honestly: types stop an accident, not a deliberate unwrap. `new ClosedAt(issuedAt.value())` compiles. The constructor rule above confines it to the one writer, and a unit test per event method pins the writer itself: `close(now)` sets `closedAt` to exactly `now` and changes no other field.
+
+Two values of one type side by side are a signal. References to different things get different types. A pair that forms one concept becomes one value object with an order invariant, for example a future date-range filter is `DateRange(from, to)` with `from ≤ to`, never two loose dates. Moments of different events come from one `now` per method.
+
+### 2.6 Time
+
+| Rule | How it holds |
+|---|---|
+| One source of "now" | A `Clock` bean that ticks in microseconds, because PostgreSQL `timestamptz` keeps microseconds and a nanosecond `Instant` would not survive a round trip |
+| Nothing bypasses the clock | ArchUnit forbids `Instant.now()`, `LocalDate.now()`, `LocalDateTime.now()`, `ZonedDateTime.now()`, `OffsetDateTime.now()` and `System.currentTimeMillis()` outside the clock configuration |
+| One moment per method | ArchUnit: a domain method takes at most one `Instant`; it wraps it in the right `EventTime` itself |
+| The domain never reads the clock | The application service reads the clock once per use case, `now = clock.instant()`, and derives `today = LocalDate.ofInstant(now, zone)` from that same instant. Two separate reads could fall on either side of midnight, so `now` and `today` would name different days |
+| Business date | `today` in the bank's time zone, `Europe/Moscow` by default, configurable |
+| Storage | `timestamptz` in UTC; no `DEFAULT now()` in the database, no `@CreationTimestamp`, no `@CreatedDate` |
+
+### 2.7 Errors
+
+Every domain error belongs to one category and carries a stable machine-readable `code`, for example `card.insufficient_funds`. Section 4 maps categories to HTTP statuses and problem+json.
+
+Every domain error extends `DomainException`, which extends `RuntimeException`. Spring rolls a transaction back on unchecked exceptions only, so any domain error undoes the whole use case; a checked one could commit a half-done transfer. Two rules keep it so:
+
+- ArchUnit: no class in `entity` declares or throws a checked exception, and every exception in `entity` extends `DomainException`;
+- an application service never catches an exception inside `@Transactional`; errors travel to the HTTP boundary (§4), which maps them. Catching goes wrong in one of two ways:
+  - **a domain error** from an entity method is a plain Java call that passes no Spring proxy, so nothing marks the transaction. Caught, the transaction commits, and dirty checking writes everything changed before the error: a silent partial write. In an approval, `card.block()` has run when `request.approve()` fails, and the card would be blocked with no decision on the request;
+  - **a JPA error** at flush (a broken constraint, a stale version) marks the transaction for rollback, as JPA requires, and so does an exception that crosses a nested `@Transactional` proxy. Caught, the commit fails with `UnexpectedRollbackException`, and the real error is lost.
+
+  ArchUnit enforces it: classes in `service` contain no try/catch block at all (`JavaCodeUnit.getTryCatchBlocks()`). Services need none: a card number is drawn again after an `exists` check, races are caught by the database, and errors are translated at the HTTP boundary. The rule reads the exception table of the bytecode, so `try`-with-resources and `finally` count as well; a hit on code with no visible `catch` comes from one of them.
+
+  A unique violation in a race (a duplicate username, a second pending block request, a repeated card-number hash) therefore reaches the HTTP boundary as a database error, which translates it by constraint name (§4, §6).
+
+| Category | When | Errors |
+|---|---|---|
+| **Invalid** | The input is wrong whatever the state | `Money`, `CardNumber`, `Username` out of rule; an expiry date in the past; `SameCardTransfer` |
+| **Not found** | The object does not exist, is closed, **or belongs to someone else** | `CardNotFound`, `UserNotFound`, `BlockRequestNotFound` |
+| **Conflict** | The action is impossible in the current state | `CardNotActive`, `CardNotBlocked`, `InsufficientFunds`, `BalanceLimitExceeded`, `CardHasBalance`, `CardholderNotActive`, `CardholderNotCustomer`, `UserHoldsCards`, `DuplicateUsername`, `InvalidUserStatusTransition`, `LastActiveAdmin`, `SelfModification`, `PendingBlockRequestExists`, `BlockRequestAlreadyDecided` |
+
+A concurrent change that meets a stale version (§2.3, §2.8) is also a conflict: the request lost a race and may be retried.
+
+A broken time invariant (a close before the issue, a decision before the request) is a defect in the program, not a user error: `IllegalStateException`, which the API reports as 500.
+
+### 2.8 Technical fields
+
+| Aggregate | Field | Why |
+|---|---|---|
+| Every aggregate | `version: Long` | Optimistic locking (`@Version`): a concurrent change fails instead of silently overwriting another, and an owner can be force-incremented (§2.3). The wrapper type matters: identifiers are assigned before saving, so Spring Data tells a new aggregate by its `null` version and calls `persist`; a primitive `long` would make it fall back to the identifier and `merge`, with an extra `SELECT` |
+| `Transfer` | `@Immutable` (`org.hibernate.annotations`) | A transfer is insert-only; Hibernate never issues an `UPDATE` for it. Its version only marks it new |
+
+One rule covers all four aggregates, and the domain needs no Spring Data type to be persisted.
+
+A conflicting version reaches the client as 409 (§4).
+
+Typed identifiers are the main technical bet of this model, so the **first integration test of phase 2** proves, on Hibernate 7 against PostgreSQL, that all of these work together:
+
+- one type in both roles: `UserId` is the identifier of `User` and a reference in `Card.cardholderId`;
+- references to other aggregates (`cardholderId: UserId`), and event times through `EventTimeConverter` subclasses;
+- derived queries (`findByCardholderId(UserId)`) and `Specification` filters on these fields;
+- sorting and paging by `id`;
+- `JpaRepository<Card, CardId>`;
+- MapStruct between typed identifiers and the `UUID` of the DTOs;
+- `persist` without an extra `SELECT` through the `null` version, `@Version` together with `@Immutable` on `Transfer`, and `OPTIMISTIC_FORCE_INCREMENT` on a read-only owner.
+
+The first point is the risky one. A type annotated `@Embeddable` is embedded wherever it appears, and an auto-applied converter never reaches an embeddable, so "`@EmbeddedId` in `User`, converter in `Card`" cannot both hold. The test tries the mappings in this order and keeps the first that passes every point:
+
+| # | Mapping | Trade-off |
+|---|---|---|
+| a | The identifier is a basic type everywhere: `@Id` with a converter or a registered Hibernate `JavaType`, and the same converter on references | One mapping for both roles. Both are Hibernate extensions (JPA forbids converters on `@Id`); whether Hibernate 7 accepts them is what the test finds out |
+| b | The identifier is embeddable everywhere: `@EmbeddedId` in its aggregate, `@Embedded` with `@AttributeOverride(name = "value", column = @Column(name = "cardholder_id"))` on references | Guaranteed by the JPA specification; only the references are wordier |
+| c | Plain `UUID` in the entities (§13) | The last resort |
+
+### 2.9 Not modeled
+
+- **Account.** In a real bank the balance belongs to an account and the card is linked to it. The assignment puts the balance on the card, and the model follows it.
+- Several currencies, top-ups and withdrawals, fees and limits, transfers to other people's cards, card reissue.
+- A user withdrawing their own block request; a log of failed transfers; automatic locking of a user after failed logins (`LOCKED`); renaming a user.
+- Domain events; `ETag` and `If-Match` for HTTP clients.
+
+## 3. Architecture
+
+To be written.
+
+## 4. HTTP API
+
+To be written. Fixed so far: a table that maps each unique constraint or index name (§6) to an error `code` and status, for example `uq_users_username` → 409 `user.duplicate_username`. One translator class at the HTTP boundary finds the name for a `DataIntegrityViolationException`: it walks the cause chain to the driver's `PSQLException` and reads `getServerErrorMessage().getConstraint()`, the `n` field of the PostgreSQL error protocol, which is structured and independent of the server's language. Hibernate's `ConstraintViolationException.getConstraintName()` is only the fallback: Hibernate 6.6 and 7.4 parse it out of the message text with the English template `constraint "…"`, so a server with `lc_messages` in Russian yields `null`, and a race on a username would answer 500 instead of 409. An unknown or missing name is a defect, answered 500 and logged.
+
+## 5. Security
+
+To be written. Open point: an admin sets the password at registration, so an admin knows every password and could sign in as anyone. To decide here: a user changes their own password by giving the current one; an admin reset stays a deliberate action, recorded as a known limitation; whether a "must change at first sign-in" flag earns its extra user state.
+
+## 6. Persistence
+
+To be written. Fixed so far: the names of unique constraints and indexes are part of the API contract, because §4 maps them to error codes. Fixed so far: `uq_users_username`, `uq_cards_number_hash`, `uq_card_block_requests_pending` (a partial unique index; PostgreSQL reports an index name in the constraint field of SQLSTATE `23505`, so it maps the same way).
+
+## 7. Configuration and logging
+
+To be written.
+
+## 8. API documentation
+
+To be written.
+
+## 9. Build, run, CI
+
+To be written. Fixed so far: the PostgreSQL driver `org.postgresql:postgresql` has `compile` scope, not `runtime`, because the constraint translator of §4 reads `PSQLException`.
+
+## 10. Testing strategy
+
+To be written. Fixed so far: every ArchUnit rule of §2 is collected here, including "no try/catch block in `service`"; one integration test per mapped constraint provokes the violation and expects its `code`; one test checks every name in the §4 table against the schema (`pg_constraint`, `pg_indexes`), so renaming a constraint in a migration breaks the build, not a client. ArchUnit lets only the constraint translator of §4 depend on `org.postgresql..`, so a change of driver touches one class. A unit test feeds the translator a `PSQLException` built from a raw protocol message (`ServerErrorMessage` with the fields `C`, `M`, `n`) whose text is Russian and whose `n` names `uq_users_username`, and expects 409 `user.duplicate_username`; the integration tests run on the English `postgres` image and could not show the locale problem.
+
+## 11. Delivery phases
+
+To be written.
+
+## 12. Requirements traceability
+
+To be written.
+
+## 13. Revisit triggers
+
+To be completed. Recorded so far:
+
+- **Typed identifiers do not map on Hibernate 7** (neither mapping (a) nor (b) of §2.8 passes the first integration test of phase 2): entities store plain `UUID`, and their accessors and domain method signatures convert at the entity boundary, so services keep the typed identifiers. The repositories become `JpaRepository<Card, UUID>`, since the identifier parameter must equal the entity's identifier type; typed identifiers survive there only in default methods that unwrap them. The mix-up protection of `requestBlock(…)` and `FundsTransfer.execute(…)` stays, because it lives in the signatures.
+- **A third user state appears**, such as locking after failed logins: `UserStatus` gains a value; nothing else changes.
+
+## 14. Approaches
+
+What the assignment fixes, and what is chosen within it. Rows still marked "§n" are settled in that section.
+
+| The assignment fixes | Chosen within it | Why |
+|---|---|---|
+| Java 17 or later | Java 21 | #2 |
+| Spring Boot | Spring Boot 4.1.x | #3 |
+| Spring Security with JWT; roles `ADMIN` and `USER` | Spring Security OAuth2 Resource Server; roles without hierarchy, only a `USER` holds cards | #5, #44 |
+| Spring Data JPA | JPA annotations on the domain entities | #4, #7 |
+| PostgreSQL or MySQL | PostgreSQL | #53 |
+| Liquibase, migrations in `src/main/resources/db/migration` | YAML changelogs in that directory, as the starter's README asks | §6 |
+| Swagger UI and OpenAPI in `docs/openapi.yaml` | §8 | §8 |
+| Docker Compose for development | §9 | §9 |
+| Unit tests of the key business logic | Domain rules unit-tested on real objects, without mocks | §2.3, §10 |
+| The starter's packages and directories | Kept, each package given a DDD role | #6, §3 |
+| Card number encrypted and masked | Generated with a Luhn check digit, encrypted at rest, shown only masked | #14, §5 |
+
+## 15. Decision log
+
+Decisions made so far in phase 0. Each one records why; a later change updates its row and says what changed.
+
+| # | Area | Decision | Why |
+|---|---|---|---|
+| 1 | Language | English everywhere in the repository, README included | One language for code, documents and history |
+| 2 | Platform | Java 21 (LTS) | The mainstream LTS: records, sealed types, pattern matching for `switch`, virtual threads; every library supports it |
+| 3 | Framework | Spring Boot 4.1.x | The current line, and the one springdoc 3.2, the OpenAPI library, is built on |
+| 4 | Persistence | Spring Data JPA | Required by the assignment |
+| 5 | JWT | Spring Security OAuth2 Resource Server (Nimbus) | Spring Security's own JWT support: it signs and verifies tokens with the Jackson 3 of Boot 4 and adds no library of its own |
+| 6 | Packages | The starter's layered packages, each given a DDD role; ArchUnit enforces the dependency rules | The assignment requires its directories; reshaping them would cost points |
+| 7 | DDD style | Pragmatic: JPA annotations on the domain entities | One model carries both the rules and the mapping; the domain still depends on no Spring type (§2.5) |
+| 8 | Language of the domain | Banking terms (`cardholder`, `close`, `suspend`); framework terms only in adapters | Ubiquitous language comes from the domain, not from libraries |
+| 9 | Registration | Only admins register users | The assignment gives user management to the admin; fewer attack surfaces |
+| 10 | First admin | Created at startup from `ADMIN_USERNAME` and `ADMIN_PASSWORD` when absent | No credentials in the repository or in migrations |
+| 11 | User management | Register, change role, change password, suspend, reactivate; a suspended user loses access at once | Deleting a user would break history; suspension is reversible |
+| 12 | Authorities | Role and status are read from the database on every request; the token carries only the user id | A demotion or suspension applies at once, not after the token expires |
+| 13 | Last admin | No one can suspend or demote themselves or the last active admin | Otherwise the system can end up without an admin, and the startup bootstrap would not help: the user exists, only suspended |
+| 14 | Card number | Generated by the server with a Luhn check digit; encrypted at rest; shown only masked | Required by the assignment: encryption and masking |
+| 15 | Expiry | Month and year, valid to the end of the month; default four years after issue | This is how real cards work |
+| 16 | Expired status | Derived from the expiry date and the business date, never stored; wins over `BLOCKED`; final | A status cannot go stale, and nothing has to run on a schedule |
+| 17 | Money | One currency (RUB), `BigDecimal` with scale 2, `NUMERIC(19,2)`, never negative | Exact decimal arithmetic; the database constraint guards against a code defect |
+| 18 | Funding | Only an initial balance at issue; no top-up | The assignment has no top-up, and transfers need nothing more |
+| 19 | Card deletion | A soft delete called "close", only at a zero balance, otherwise conflict | Transfers refer to the card, and money must not vanish |
+| 20 | Funds on an expired card | Frozen; recorded as a known limitation | Payout and reissue are outside the assignment |
+| 21 | Block request | The cardholder submits, an admin approves or rejects; one pending request per card; only for an `ACTIVE` card; a direct block approves it and a close cancels it, in the same transaction | The assignment: the user "requests", the admin "blocks"; a request must not hang on a dead card |
+| 22 | Transitions | Strict: an action invalid in the current state is a conflict, never a silent no-op | Clear rules that tests can pin down |
+| 23 | Transfer | Own cards only; both `ACTIVE`; positive amount not above the balance; never to the same card; both rows locked in id order | The assignment: transfers "between own cards"; consistency of money |
+| 24 | Foreign card | Answered as "not found" | Does not reveal that the card exists |
+| 25 | Tokens | Access token only, 30 minutes | Refresh tokens are outside the assignment; a short lifetime limits a leak |
+| 26 | Identifiers | UUID, one typed record per aggregate; plain `UUID` only in DTOs; generated by the service as UUID v7 | An identifier in a URL cannot be guessed; types stop mix-ups; v7 keeps indexes compact |
+| 27 | Passwords | `PasswordHash` value object; the domain never hashes | A raw password cannot be stored by mistake, and the hash never reaches a log |
+| 28 | User status | `UserStatus` enum (`ACTIVE`, `SUSPENDED`) | The bank's terms; the security adapter maps `ACTIVE` to Spring Security's `enabled` |
+| 29 | Event times | One type per business event under a sealed `EventTime`; each write-once field has one writer, checked by ArchUnit | Moments cannot be assigned to each other or overwritten |
+| 30 | Block decision | A `Decision` value object holding the outcome, the decider and the time | A decision exists whole or not at all |
+| 31 | Clock | A single microsecond-tick `Clock`; `now()` calls are forbidden elsewhere; business time zone `Europe/Moscow` | Testable time, and timestamps survive a PostgreSQL round trip |
+| 32 | Version | `Long version` on every aggregate; `@Immutable` on `Transfer` | Optimistic locking; Spring Data persists a new aggregate without an extra `SELECT`; one rule covers all four aggregates and keeps Spring Data types out of the domain |
+| 33 | Aggregate as factory | `User.issueCard` creates a `Card`; `Card.requestBlock` creates a `CardBlockRequest`; the created aggregates' factories are package-private | The owner's rules (an active customer as cardholder; one's own active card) live where they cannot be skipped and are unit-tested without mocks |
+| 34 | Approval order | The service blocks the card first, then approves the request | The card itself refuses a card that is no longer active, so an expired card's request cannot be approved |
+| 35 | Write-once in the mapping | `@Column(updatable = false)` on every field fixed at creation; ArchUnit confines each `EventTime` constructor to its event method | A defect cannot turn into an `UPDATE`, and a deliberate unwrap is confined to the one writer |
+| 36 | Converters | One abstract `EventTimeConverter` (and one for identifier references); three lines per concrete type | Typed fields stay cheap to map |
+| 37 | Typed identifiers verified first | The first integration test of phase 2 checks the whole typed-identifier mapping; the fallback is written down in §13 | It is the riskiest technical bet of the model; a known fallback keeps it from blocking the phase |
+| 38 | `today` | Derived from the same instant as `now`, never read separately | Two reads around midnight would name different days |
+| 39 | Money bounds | `Money` rejects amounts above `NUMERIC(19,2)`; a credit beyond it is `BalanceLimitExceeded` | An oversized amount is a 400 or 409, never a database 500 |
+| 40 | Same-card transfer | `SameCardTransfer`, invalid, checked before any card is loaded | The request is wrong whatever the state, and a late check would surface a misleading error |
+| 41 | Card number generation | `CardNumber.generate(bin, random)` in the domain, from an injected `RandomGenerator` (`SecureRandom` in production, a seeded `SplittableRandom` in tests) and a configured BIN; the service checks the keyed hash before inserting and draws again up to a fixed number of attempts; the unique index answers a race with 409 | The Luhn rule lives in one type; a seeded generator makes tests repeatable, which production's `SecureRandom` (`NativePRNG` on Linux) cannot, as it only adds a seed to its entropy; retrying after a unique violation is impossible inside the same transaction |
+| 42 | Username | Normalized to lower case with `Locale.ROOT` by the value object | `Admin` and `admin` cannot coexist, and the Turkish-locale `ı` cannot break it |
+| 43 | Funds transfer | A stateless domain service `FundsTransfer` in `entity` checks ownership and distinct cards, debits, credits and records the `Transfer`; the application service only locks, loads and saves | Evans' own example of a domain service; the rules of money are unit-tested on real cards without mocks, and `Transfer` stays a record of a fact that changes nothing |
+| 44 | Cardholders | Only a `USER` holds cards (`CardholderNotCustomer` otherwise); roles have no hierarchy, and an admin does not use the cardholder's endpoints | Separation of duties: an admin sets the initial balance, so an admin must not issue a card to themselves |
+| 45 | Promotion | A user holding an open card cannot be promoted to `ADMIN` (`UserHoldsCards`); demotion is free | "Only customers hold cards" must hold at all times, not only at issue |
+| 46 | Identifier mapping | The first phase 2 test tries, in order: (a) a basic type everywhere through a converter or `JavaType`, (b) embeddable everywhere with `@AttributeOverride` on references, (c) plain `UUID` in entities; identifier records are `Serializable` | One `@Embeddable` type cannot also take a converter, so the identifier and the reference need one shared mapping; (b) is guaranteed by JPA and keeps (c) a distant last resort |
+| 47 | Write skew | An aggregate that creates another is loaded with `OPTIMISTIC_FORCE_INCREMENT` (`User` for `issueCard`, `Card` for `requestBlock`) | Optimistic locking checks only written rows; without the increment, promotion and issue, suspension and issue, or close and block request could both commit and break #44, #45 or #21 |
+| 48 | Transfer locking | Both cards are locked in one query filtered by holder and open state, ordered by id; the domain check stays as a second line | Another user's rows are never locked by a forged id, and the id order still prevents deadlock |
+| 49 | Check, then change | Inside a domain operation (`FundsTransfer`, each aggregate method) every check runs before the first change; where the application service coordinates several aggregates, the transaction gives atomicity (#50). | A refused credit after a done debit would leave the operation half-applied in memory and depend on the rollback alone |
+| 50 | Domain errors | Unchecked: every one extends `DomainException extends RuntimeException`; no exception is caught inside `@Transactional`; ArchUnit enforces all three, the last as "no try/catch block in `service`". | Spring rolls back only on unchecked exceptions. A caught domain error commits whatever changed before it; a caught JPA error, or one that crossed a nested transactional proxy, turns the real error into `UnexpectedRollbackException` |
+| 51 | Setting versus transition | `changeRole` and `changePassword` set a value and accept the current value again; the role rules fire only on a real change. Strict transitions (#22) cover lifecycle actions | Matches HTTP `PUT`; a value set twice is not an invalid state |
+| 52 | Constraint names | Read from the PostgreSQL error's structured constraint field (`PSQLException.getServerErrorMessage().getConstraint()`), Hibernate's parsed name only as a fallback; one translator class owns the driver dependency | Hibernate 6.6 and 7.4 parse English message text, so a Russian-locale server would turn a 409 into a 500 |
+| 53 | Database | PostgreSQL | The assignment allows PostgreSQL or MySQL. The design relies on what PostgreSQL has: a partial unique index for the one pending block request per card, `timestamptz`, the constraint name as a structured field of the error protocol (#52), and rows locked in the order of `ORDER BY … FOR UPDATE` (#48) |
