@@ -6,25 +6,145 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 
 | Section | State |
 |---|---|
-| 1. Goal and scope | to be written |
+| 1. Goal and scope | **written, reviewed** |
 | 2. Domain model | **written, reviewed** |
 | 3. Architecture | to be written |
 | 4. HTTP API | started |
 | 5. Security | started |
 | 6. Persistence | started |
-| 7. Configuration and logging | to be written |
+| 7. Configuration and logging | started |
 | 8. API documentation | to be written |
 | 9. Build, run, CI | started |
 | 10. Testing strategy | started |
 | 11. Delivery phases | to be written |
-| 12. Requirements traceability | to be written |
+| 12. Requirements traceability | started |
 | 13. Revisit triggers | started |
 | 14. Approaches | started |
 | 15. Decision log | started |
 
 ## 1. Goal and scope
 
-To be written.
+A REST backend for managing bank cards: admins issue and manage cards and users, cardholders view their cards and move money between them. It is a hiring assignment; the assignment and its starter repository are the only sources of requirements.
+
+### 1.1 Requirements
+
+Each requirement of the assignment has a stable number. A requirement the assignment states twice has one number. Section 12 traces every number to its evidence.
+
+**Cards**
+
+| # | Requirement |
+|---|---|
+| R1 | A card has a number, a cardholder, an expiry date, a status and a balance |
+| R2 | The status is one of: active, blocked, expired |
+| R3 | The card number is stored encrypted and shown only as a mask: `**** **** **** 1234` |
+
+**Access**
+
+| # | Requirement |
+|---|---|
+| R4 | Authentication with Spring Security and JWT |
+| R5 | Two roles, `ADMIN` and `USER`, with role-based access |
+
+**Admin**
+
+| # | Requirement |
+|---|---|
+| R6 | Creates, blocks, activates and deletes cards |
+| R7 | Manages users |
+| R8 | Sees all cards |
+
+**User**
+
+| # | Requirement |
+|---|---|
+| R9 | Views their own cards, with search and pagination |
+| R10 | Requests a block of their card |
+| R11 | Transfers money between their own cards |
+| R12 | Views the balance |
+
+**API**
+
+| # | Requirement |
+|---|---|
+| R13 | CRUD for cards |
+| R14 | Filtering and pagination |
+| R15 | Validation and error messages |
+
+**Security**
+
+| # | Requirement |
+|---|---|
+| R16 | Data encryption |
+
+**Persistence**
+
+| # | Requirement |
+|---|---|
+| R17 | PostgreSQL or MySQL |
+| R18 | Liquibase migrations in `src/main/resources/db/migration` |
+
+**Documentation**
+
+| # | Requirement |
+|---|---|
+| R19 | Swagger UI and an OpenAPI specification in `docs/openapi.yaml` |
+| R20 | A `README.md` with instructions to run the service |
+
+**Delivery**
+
+| # | Requirement |
+|---|---|
+| R21 | Docker Compose for the development environment |
+| R22 | Unit tests of the key business logic |
+| R23 | Java 17 or later, Spring Boot, Spring Data JPA, Docker |
+| R24 | Code lives in the starter's directories; the starter's temporary `README_*.md` files are deleted |
+| R25 | The project is submitted as a public git repository |
+
+### 1.2 How the assignment is read
+
+Where the assignment leaves a choice, the design reads it so:
+
+| Requirement | Reading | Decision or section |
+|---|---|---|
+| R2 "expired" | Derived from the expiry date, never stored | #16 |
+| R5 "role-based access" | Two roles without hierarchy: an admin manages, a user holds cards; neither uses the other's endpoints | #44 |
+| R6 "creates" | An admin issues a card to a cardholder whose role is `USER`, with an initial balance | #14, #18, #44 |
+| R6 "deletes" | The card is closed: it disappears for everyone, its transfers stay | #19 |
+| R7 "manages users" | Register, change role and password, suspend, reactivate | #9, #11 |
+| R8 "all cards" | Every open card of every cardholder, with filters and pages; a closed card is shown to no one | #19 |
+| R9 "search" | Filters by status and by the last four digits, sorting, pages | #54 |
+| R10 "requests a block" | A block request an admin approves or rejects | #21 |
+| R11 "own cards" | Both cards held by the caller, both active | #23 |
+| R12 "the balance" | The balance of one of the caller's cards | §4 |
+| R13 "CRUD" | Create: issue. Read: one card and the lists of R8 and R9. Update: block and activate. Delete: close. The number, cardholder, expiry date and balance are never edited; the balance moves only through transfers | #14, #18, #19, #23 |
+| R14 "filtering and pagination" | Every list is paged with a bounded page size; each list's filters are set in §4 | §4 |
+| R16 "data encryption" | The card number is encrypted at rest and found through a keyed hash; passwords are stored as one-way hashes, not encrypted; TLS belongs to a deployment (§1.4) | #14, #27, §5 |
+| R17 "PostgreSQL or MySQL" | PostgreSQL | #53 |
+
+### 1.3 Success criteria
+
+- From a clean clone, `docker compose up --build`, with the development-only values of `.env.example`, starts PostgreSQL and the service, applies the migrations and serves Swagger UI (§7); the README's walkthrough runs as written, and CI runs it (§9).
+- Every requirement of §1.1 has evidence (§12), and CI is green on `main`.
+- Each grading criterion of the assignment has evidence a reviewer can verify:
+
+| Graded on | Evidence |
+|---|---|
+| Fit to the requirements | Tests tagged with requirement numbers, and a test that fails when a requirement has neither a tagged test nor named evidence elsewhere (§12) |
+| Clean architecture | ArchUnit rules in the build (§3, §10) |
+| Security | §5; CodeQL on GitHub and an image scan in CI (§9) |
+| Error handling | One problem+json format for every error, tested per error (§4) |
+| Test coverage | JaCoCo thresholds in the build (§10) |
+| OOP and levels of abstraction | The domain model (§2), unit-tested on real objects |
+
+### 1.4 Out of scope
+
+Things a reader of the assignment might expect and will not find:
+
+- self-registration of users (#9);
+- refresh tokens and sign-out (#25);
+- top-ups, withdrawals, several currencies (#18, §2.9);
+- card reissue, and payout of a balance left on an expired card (#20);
+- a production deployment, TLS included: Docker Compose serves development, as the assignment asks.
 
 ## 2. Domain model
 
@@ -409,7 +529,7 @@ To be written. Fixed so far: a table that maps each unique constraint or index n
 
 ## 5. Security
 
-To be written. Open point: an admin sets the password at registration, so an admin knows every password and could sign in as anyone. To decide here: a user changes their own password by giving the current one; an admin reset stays a deliberate action, recorded as a known limitation; whether a "must change at first sign-in" flag earns its extra user state.
+To be written. Open point: an admin sets the password at registration, so an admin knows every password and could sign in as anyone. To decide here: a user changes their own password by giving the current one; an admin reset stays a deliberate action, recorded as a known limitation; whether a "must change at first sign-in" flag earns its extra user state. Fixed so far: the service refuses development secrets outside the `dev` profile and checks the format of every key at startup (§7).
 
 ## 6. Persistence
 
@@ -417,7 +537,12 @@ To be written. Fixed so far: the names of unique constraints and indexes are par
 
 ## 7. Configuration and logging
 
-To be written.
+To be written. Fixed so far: `docker compose up --build` works from a clean clone without any setup step, because Compose reads the committed `.env.example`, which holds development-only values for every secret (the JWT signing key, the card-number encryption and hashing keys, `ADMIN_PASSWORD`); an optional `.env` overrides them. The values look like what they are (`dev-only-…`), and the secret scanner allows `.env.example` by an explicit, narrow entry rather than by a general exclusion.
+
+- The optional `.env` is an `env_file` entry with `required: false`, which needs Docker Compose 2.24 or later; the README states that version.
+- Compose sets `SPRING_PROFILES_ACTIVE=dev`. Outside the `dev` profile the service refuses to start when any secret still holds a `dev-only-…` value, so a deployment cannot run on the published keys.
+- Every secret is bound through `@ConfigurationProperties` with `@Validated` and checked for its format at startup, for example the encryption key as 32 bytes in base64url; a malformed key stops the start instead of failing on the first request.
+- Tests generate their own keys and never use the values of `.env.example`, so the guard holds in tests as it does in a deployment.
 
 ## 8. API documentation
 
@@ -427,9 +552,14 @@ To be written.
 
 To be written. Fixed so far: the PostgreSQL driver `org.postgresql:postgresql` has `compile` scope, not `runtime`, because the constraint translator of §4 reads `PSQLException`.
 
+- The README's walkthrough is executable. Each of its steps is an `sh` block marked `<!-- walkthrough -->`; the smoke job extracts those blocks in order and runs them with `set -euo pipefail` against the composed stack. Every `curl` uses `--fail-with-body`, and a token or id passes from step to step through a shell variable filled by `jq`. CI therefore runs the very commands a reader runs, so the README cannot drift from the service.
+- The README lists its prerequisites: Docker with Compose 2.24 or later, curl 7.76 or later (the first with `--fail-with-body`) and `jq`.
+- The smoke job also runs the black-box smoke test (§12), which follows the same steps and asserts what the walkthrough only prints: the masked number, 401, 403, and "not found" for another user's card.
+- The smoke test carries the tag `smoke`, and the ordinary build excludes that tag (`excludedGroups`), so `./mvnw verify` needs no running stack. `make smoke` starts the composed stack, runs the walkthrough and then the tests tagged `smoke`; the smoke job runs the same target.
+
 ## 10. Testing strategy
 
-To be written. Fixed so far: every ArchUnit rule of §2 is collected here, including "no try/catch block in `service`"; one integration test per mapped constraint provokes the violation and expects its `code`; one test checks every name in the §4 table against the schema (`pg_constraint`, `pg_indexes`), so renaming a constraint in a migration breaks the build, not a client. ArchUnit lets only the constraint translator of §4 depend on `org.postgresql..`, so a change of driver touches one class. A unit test feeds the translator a `PSQLException` built from a raw protocol message (`ServerErrorMessage` with the fields `C`, `M`, `n`) whose text is Russian and whose `n` names `uq_users_username`, and expects 409 `user.duplicate_username`; the integration tests run on the English `postgres` image and could not show the locale problem.
+To be written. Fixed so far: every ArchUnit rule of §2 is collected here, including "no try/catch block in `service`"; one integration test per mapped constraint provokes the violation and expects its `code`; one test checks every name in the §4 table against the schema (`pg_constraint`, `pg_indexes`), so renaming a constraint in a migration breaks the build, not a client. ArchUnit lets only the constraint translator of §4 depend on `org.postgresql..`, so a change of driver touches one class. A unit test feeds the translator a `PSQLException` built from a raw protocol message (`ServerErrorMessage` with the fields `C`, `M`, `n`) whose text is Russian and whose `n` names `uq_users_username`, and expects 409 `user.duplicate_username`; the integration tests run on the English `postgres` image and could not show the locale problem. The traceability test of §12 runs with the other tests.
 
 ## 11. Delivery phases
 
@@ -437,7 +567,27 @@ To be written.
 
 ## 12. Requirements traceability
 
-To be written.
+To be written. Fixed so far:
+
+- A test that proves a requirement carries JUnit's `@Tag` with its number, for example `@Tag("R11")`. `make requirement R=R11` runs everything that proves R11; it stands for `./mvnw clean verify -Dgroups=R11 -Djacoco.skip=true`, because many requirements are proved by integration tests that only `verify` runs, and the coverage thresholds of §10 would fail on a subset of the tests.
+- `make requirement` fails when no test ran, and its message points to `make smoke`: a requirement proved only by the smoke test, such as R21, has no test in the ordinary build, and a mistyped number must not pass with zero tests either. After the run it sums `tests` minus `skipped` over `target/surefire-reports/*.xml` and `target/failsafe-reports/*.xml`; a zero sum fails it. The sum covers both plugins, because a requirement proved only by integration tests runs no unit test; `clean` keeps the reports of an earlier run out of it; and a disabled test proves nothing, so it does not count. `failsafe-summary.xml` has no `tests` attribute and adds nothing.
+- One test reads the numbers of §1.1 and the table of requirements proved outside tests below, both from this document, so the list lives in one place. It finds the tests through the JUnit Platform launcher (`LauncherFactory.create().discover(…)` over `com.example.bankcards`) and reads `TestIdentifier.getTags()`, the tags `-Dgroups` filters on. The check and `make requirement` therefore see the same tags, including two tags on one element, which compile into the `@Tags` container, tags inherited from a class, and tags inside a composed annotation. The launcher API comes from `junit-platform-launcher` in `test` scope. The test fails when:
+  - a number has no tagged test and is not in the table below;
+  - a tag names a number that §1.1 does not have, such as a typo;
+  - a row of the table below names a number that §1.1 does not have;
+  - a number has both a tagged test and a row below, so the row goes once a test exists;
+  - it finds no requirement row at all, so a broken table cannot pass silently.
+- R21 and R24 are proved by tests: the smoke test, which runs against the composed stack, carries `R21` and `smoke` (§9); an ArchUnit rule that every package lies in the starter's set, and a file test that the tree holds no `README_*.md`, carry `R24`. The file test arrives in phase 7, when those files are deleted.
+
+Requirements proved outside tests:
+
+| Requirement | Evidence |
+|---|---|
+| R20 | CI runs the README's walkthrough against the composed stack (§9) |
+| R23 | `pom.xml` (the Spring Boot parent, the Spring Data JPA starter, `release` 21 and the Enforcer's `requireJavaVersion`), the `Dockerfile` and the Compose file (§9) |
+| R25 | The repository is public on GitHub |
+
+No table of requirements and tests is kept by hand.
 
 ## 13. Revisit triggers
 
@@ -523,3 +673,7 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 51 | Setting versus transition | `changeRole` and `changePassword` set a value and accept the current value again; the role rules fire only on a real change. Strict transitions (#22) cover lifecycle actions | Matches HTTP `PUT`; a value set twice is not an invalid state |
 | 52 | Constraint names | Read from the PostgreSQL error's structured constraint field (`PSQLException.getServerErrorMessage().getConstraint()`), Hibernate's parsed name only as a fallback; one translator class owns the driver dependency | Hibernate 6.6 and 7.4 parse English message text, so a Russian-locale server would turn a 409 into a 500 |
 | 53 | Database | PostgreSQL | The assignment allows PostgreSQL or MySQL. The design relies on what PostgreSQL has: a partial unique index for the one pending block request per card, `timestamptz`, the constraint name as a structured field of the error protocol (#52), and rows locked in the order of `ORDER BY … FOR UPDATE` (#48) |
+| 54 | Card search | A cardholder's cards filter by status and by the last four digits, sort by an allow-listed set of fields and come in pages of bounded size | The assignment asks for search with pagination; the last four digits are the part of the number stored in clear, so they are what can be searched |
+| 55 | Traceability | Tests carry JUnit `@Tag("R<n>")` for the requirement they prove; one test finds the tests through the JUnit Platform launcher, reads §1.1 and the outside-tests table of §12 from this document, and fails when a requirement has neither a tagged test nor a row there, when a tag or a row names no requirement, or when a requirement has both; `make requirement R=<n>` runs one requirement's tests and fails when none ran | Fit to the requirements is checked by the build against the same tags `-Dgroups` selects, the list of evidence lives in one place, and a reviewer can run the tests of one requirement |
+| 56 | Development secrets | Compose runs the `dev` profile on the committed `dev-only-…` values; outside `dev` the service refuses them, and every key's format is validated at startup | A clean clone starts with no setup step, and the published keys can never run a deployment |
+| 57 | Executable README | CI extracts the README's marked walkthrough blocks and runs them against the composed stack | The README a reviewer follows is the one CI has just run |
