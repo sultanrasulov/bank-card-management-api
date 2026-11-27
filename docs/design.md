@@ -8,7 +8,7 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 |---|---|
 | 1. Goal and scope | **written, reviewed** |
 | 2. Domain model | **written, reviewed** |
-| 3. Architecture | to be written |
+| 3. Architecture | written |
 | 4. HTTP API | started |
 | 5. Security | started |
 | 6. Persistence | started |
@@ -521,7 +521,72 @@ The first point is the risky one. A type annotated `@Embeddable` is embedded whe
 
 ## 3. Architecture
 
-To be written.
+One Maven module, one deployable service. The code lives in the starter's packages under `com.example.bankcards` (R24), and each package plays one role. Dependencies point toward the domain model in `entity`, which depends on nothing else in the application. A Java package enforces none of this by itself, so ArchUnit checks every rule of this section in the build (§3.4).
+
+### 3.1 Packages
+
+| Package | Role | Holds | May depend on (application packages; libraries where restricted) |
+|---|---|---|---|
+| `entity` | Domain model | The four aggregates, the value objects, the domain service `FundsTransfer`, the domain errors (`DomainException` and its categories, §2.7), and the converters that need nothing but the type they convert (`EventTimeConverter`, the identifier converters) | No application package. Libraries: the JDK, `jakarta.persistence`, `org.hibernate.annotations`, `org.jspecify.annotations` |
+| `service` | Application services | One class per area: users, cards, a cardholder's cards, transfers, block requests. Each public method is one use case and one transaction: it reads the clock, loads and locks through repositories, calls the domain and saves. Also the read models that need the business date (`CardView`) and the settings records the services need (`CardIssuingSettings`) | `entity`, `repository`, `util` |
+| `repository` | Persistence adapter | Spring Data repositories, their locking queries, and the converter that encrypts the card number, which needs a key | `entity`, `util` |
+| `controller` | HTTP adapter | REST controllers. A controller validates the request, turns its `UUID`s and amounts into typed identifiers and value objects, calls one service method and maps the result to a response | `service`, `dto`, `entity`, `security` |
+| `dto` | API contract | Request and response records with Bean Validation and OpenAPI annotations, and the MapStruct mappers between them and the domain | `entity`, `service` (for `CardView`) |
+| `security` | Security adapter | The filter chain and its URL rules, issuing and decoding tokens, loading the user's role and status on every request (#12), the password encoder, the current user that controllers receive, and the settings record of tokens (`TokenSettings`) | `entity`, `repository` |
+| `exception` | Error boundary | The `@RestControllerAdvice` that turns every error into problem+json (§4), the `ErrorController` that renders the container's `/error` in the same format, and the constraint translator (#52). The starter describes this package as the global handler and custom exceptions; this system's custom exceptions are domain errors and live with the model, so this package holds the handling | `entity`; the PostgreSQL driver in the translator only |
+| `util` | Technical helpers | Cryptography without business rules: the AES-GCM cipher and the keyed hash (HMAC-SHA256) of card numbers. Plain Java objects built from a key | No application package. Libraries: the JDK, `org.jspecify.annotations` |
+| `config` | Composition root | The configuration properties with their startup checks (#56); `@Bean` methods that build what the other packages need from them; beans of JDK and library types (`Clock`, `RandomGenerator`, the OpenAPI description); the bootstrap of the first admin (#10), which calls `UserService` so the domain's rules and one transaction apply | Every package |
+
+The root package holds only the application class. No package depends on `config` or on `controller`: the composition root wires the others, and the HTTP adapter is the outermost layer.
+
+**Configuration reaches the code as constructor arguments.** Only `config` reads properties: it binds them with `@ConfigurationProperties`, validates them at startup, and passes each consumer what it needs in a `@Bean` method. A consumer declares its needs as a plain record of its own, such as `CardIssuingSettings(bin, maxNumberAttempts)` in `service` or `TokenSettings(ttl)` in `security`, or receives a ready object: a key never travels as a string, so `security` receives a `JwtEncoder` and `repository` a cipher. Every property and every check of #56 therefore lives in one place, `entity` and `service` hold no key, and `util` has no Spring to read one from.
+
+The converter that encrypts the card number is a Spring bean in `repository`, because Hibernate creates converters through Spring and can inject the cipher; how the keyed hash reaches its column is settled in §6.
+
+**Plain Java source.** Value objects and DTOs are records, aggregates are written by hand under the rules of §2.5, and a constructor or a logger is one line. Annotation processors only add new files, such as MapStruct's mappers, and never change a class that is in the source, so every line of a class is in the source that ArchUnit, JaCoCo, Error Prone and a reviewer read (§9).
+
+### 3.2 A request through the layers
+
+A transfer between two of the cardholder's cards:
+
+1. `security` checks the token and loads the user's role and status; a suspended user goes no further (§5).
+2. The controller validates the request body, turns it into `CardId`s and `Money` with the current user's `UserId`, and calls `TransferService.transfer(holder, from, to, amount)`.
+3. The service, in one transaction, reads `now` and `today` from the clock, rejects a same-card transfer, locks both cards through the repository (§2.3), calls `FundsTransfer.execute` and saves the `Transfer`.
+4. The controller maps the returned `Transfer` to its response through a mapper in `dto`.
+5. A domain error or a database error leaves the service unhandled; `exception` turns it into problem+json with its `code`.
+
+### 3.3 Boundaries
+
+- **The transaction boundary is a public service method.** `@Transactional` appears only in `service`, read use cases are `readOnly`, and `spring.jpa.open-in-view` is `false`, so no query runs outside a service, except the security adapter's read of the current user by id (#12), one primary-key lookup in Spring Data's own read-only transaction. Aggregates refer to each other by identifier only (§2.3), so a returned aggregate has no lazy association to fail outside the transaction.
+- **A service speaks the domain's language.** Its parameters are typed identifiers, value objects and the current user's id; it returns an aggregate, a read model, a Spring Data `Page` of either, or nothing. Request and response types and HTTP types stay in `controller` and `dto`.
+- **Whatever depends on the business date is computed in the service.** A card's status needs `today` (§2.6), which comes from the one clock read of the use case (#38), so card reads return `CardView(Card card, CardStatus status)`, the status derived inside the transaction. Transfers, users and block requests depend on no date and are returned as they are.
+- **Controllers never see a repository**, and no domain type appears in a controller's method signature, generic type arguments included: a controller returns only response records, so a new field on an aggregate cannot reach the API by accident.
+- **Services do not call each other.** A use case that touches several aggregates, such as approving a block request, uses their repositories within its own transaction, so there is never a nested transactional proxy (§2.7), and no cycle between services can form.
+- **Every error leaves through one advice.** 401 and 403 are raised in the filter chain, before Spring MVC, so the advice never sees them on its own. The `AuthenticationEntryPoint`, the `AccessDeniedHandler` and the `RequestRejectedHandler` of the firewall hand the exception to Spring MVC's `HandlerExceptionResolver`, and the advice in `exception` formats it like every other error, keeping `WWW-Authenticate: Bearer` on a 401 (RFC 6750). `security` depends on a Spring MVC type for it, not on `exception`. A fault outside Spring MVC, such as an exception in a filter or a `sendError`, goes to the container's `/error`: the filter chain permits the `ERROR` dispatch (`dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()`), so a request without a token keeps its real status instead of turning into 401, and an `ErrorController` in `exception` renders `/error` as problem+json, taking the status from `RequestDispatcher.ERROR_STATUS_CODE` and never showing the exception's message. An integration test with a failing test filter pins it (§10).
+- **Mapping is generated and strict.** MapStruct with `unmappedTargetPolicy = ERROR` (§2.5) and the Spring component model; a mapper holds no logic beyond calling the domain's own methods, such as `masked()`.
+
+### 3.4 Rules the build checks
+
+ArchUnit checks every rule below on the production classes, in one test class in the test root package, run with the unit tests. The rules of §2 are listed here as well, so this table is the full set.
+
+| Area | Rule | Source |
+|---|---|---|
+| Packages | Every class lies in the root package or in one of the starter's nine packages; the root package holds only the application class | R24 |
+| Packages | The packages depend on each other only as the last column of §3.1 allows | §3.1 |
+| Packages | No cycle between packages | §3.1 |
+| Packages | `entity` depends only on the JDK, `jakarta.persistence`, `org.hibernate.annotations` and `org.jspecify.annotations`; `util` only on the JDK and `org.jspecify.annotations` | §2.5, §3.1 |
+| Packages | Only the constraint translator in `exception` depends on `org.postgresql` | #52 |
+| Packages | `entity` and `service` depend on no HTTP type (`jakarta.servlet`, `org.springframework.web`, `org.springframework.http`) | §3.3 |
+| Configuration | `@Value` and `@ConfigurationProperties` appear only in `config` | §3.1 |
+| Boundaries | No type from `entity` appears in a public method signature of a controller, generic type arguments included | §3.3 |
+| Boundaries | No `@Service` class depends on another `@Service` class | §3.3 |
+| Transactions | `@Transactional` appears only on classes and methods in `service` | §3.3 |
+| Errors | Classes in `service` contain no try/catch block | §2.7 |
+| Errors | No class in `entity` declares or throws a checked exception; every exception in `entity` extends `DomainException` | §2.7 |
+| State | A write-once field has exactly one writer; each `EventTime` is constructed only by its event method; fields in `entity` are written only by their own class; `version` has no writer | §2.5 |
+| Time | Outside `config`: no `now()` of `java.time`, no `Clock.systemUTC()`, `Clock.systemDefaultZone()` or `Clock.system(…)`, no `System.currentTimeMillis()`; a domain method takes at most one `Instant` | §2.6 |
+| Conventions | Classes annotated `@RestController` live in `controller` and end in `Controller`; `@Service` classes live in `service` and end in `Service`; Spring Data repositories live in `repository` and end in `Repository` | §3.1 |
+| Conventions | No field injection, no `System.out` or `System.err`, no `java.util.logging`, no `throw` of `Exception`, `RuntimeException` or `Throwable` themselves (ArchUnit's general coding rules) | Common practice |
 
 ## 4. HTTP API
 
@@ -559,7 +624,7 @@ To be written. Fixed so far: the PostgreSQL driver `org.postgresql:postgresql` h
 
 ## 10. Testing strategy
 
-To be written. Fixed so far: every ArchUnit rule of §2 is collected here, including "no try/catch block in `service`"; one integration test per mapped constraint provokes the violation and expects its `code`; one test checks every name in the §4 table against the schema (`pg_constraint`, `pg_indexes`), so renaming a constraint in a migration breaks the build, not a client. ArchUnit lets only the constraint translator of §4 depend on `org.postgresql..`, so a change of driver touches one class. A unit test feeds the translator a `PSQLException` built from a raw protocol message (`ServerErrorMessage` with the fields `C`, `M`, `n`) whose text is Russian and whose `n` names `uq_users_username`, and expects 409 `user.duplicate_username`; the integration tests run on the English `postgres` image and could not show the locale problem. The traceability test of §12 runs with the other tests.
+To be written. Fixed so far: the ArchUnit rules of §3.4 run with the unit tests; one integration test per mapped constraint provokes the violation and expects its `code`; one test checks every name in the §4 table against the schema (`pg_constraint`, `pg_indexes`), so renaming a constraint in a migration breaks the build, not a client. ArchUnit lets only the constraint translator of §4 depend on `org.postgresql..`, so a change of driver touches one class. A unit test feeds the translator a `PSQLException` built from a raw protocol message (`ServerErrorMessage` with the fields `C`, `M`, `n`) whose text is Russian and whose `n` names `uq_users_username`, and expects 409 `user.duplicate_username`; the integration tests run on the English `postgres` image and could not show the locale problem. The traceability test of §12 runs with the other tests.
 
 ## 11. Delivery phases
 
@@ -677,3 +742,9 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 55 | Traceability | Tests carry JUnit `@Tag("R<n>")` for the requirement they prove; one test finds the tests through the JUnit Platform launcher, reads §1.1 and the outside-tests table of §12 from this document, and fails when a requirement has neither a tagged test nor a row there, when a tag or a row names no requirement, or when a requirement has both; `make requirement R=<n>` runs one requirement's tests and fails when none ran | Fit to the requirements is checked by the build against the same tags `-Dgroups` selects, the list of evidence lives in one place, and a reviewer can run the tests of one requirement |
 | 56 | Development secrets | Compose runs the `dev` profile on the committed `dev-only-…` values; outside `dev` the service refuses them, and every key's format is validated at startup | A clean clone starts with no setup step, and the published keys can never run a deployment |
 | 57 | Executable README | CI extracts the README's marked walkthrough blocks and runs them against the composed stack | The README a reviewer follows is the one CI has just run |
+| 58 | Domain errors | Live in `entity` with the model; `exception` holds the error boundary: the problem+json handler and the constraint translator | A domain error is part of the domain's language and is thrown by the model; turning it into HTTP is the adapter's job |
+| 59 | Service contract | Services take typed identifiers and value objects and return aggregates, read models or pages of them; card reads return `CardView` with the status derived from the use case's `today`; requests, responses and HTTP types stay in `controller` and `dto`; no domain type appears in a controller signature | Use cases stay independent of the transport, the status uses the one clock read of the use case (#38), and nothing reaches the API except a response record written for it |
+| 60 | Transaction boundary | `@Transactional` only in `service`, `readOnly` for reads; `spring.jpa.open-in-view=false`; no `@Service` class depends on another; the only read outside a service is the security adapter's lookup of the current user | Every use case runs in one transaction; no nested transactional proxy can turn an error into `UnexpectedRollbackException` (#50) |
+| 61 | Composition | `config` is the composition root and nothing depends on it; only `config` reads properties (`@Value`, `@ConfigurationProperties`) and passes consumers their own settings records or ready objects such as the cipher and the `JwtEncoder`; `util` is plain Java; the card-number converter is a Spring bean in `repository`; the first admin is created through `UserService` | Every property and its check live in one place, keys never travel as strings, and the domain and services never hold a secret |
+| 62 | Plain Java source | Records for value objects and DTOs; aggregates written by hand; annotation processors only add new files and never change an existing class, and the build's banned-dependency list keeps it so (§9) | Aggregates expose only intention-revealing methods, and every line of a class is visible to ArchUnit, JaCoCo, Error Prone and a reviewer |
+| 63 | Errors outside Spring MVC | The entry point, the access-denied handler and the firewall's rejected-request handler delegate to Spring MVC's `HandlerExceptionResolver`; the filter chain permits the `ERROR` dispatch, and an `ErrorController` in `exception` renders `/error` as problem+json | 401, 403, a rejected request and a fault in a filter reach the client in the same problem+json as every other error and with their real status, and `security` does not depend on `exception` |
