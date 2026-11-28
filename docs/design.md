@@ -11,7 +11,7 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 | 3. Architecture | **written, reviewed** |
 | 4. HTTP API | **written, reviewed** |
 | 5. Security | **written, reviewed** |
-| 6. Persistence | started |
+| 6. Persistence | written |
 | 7. Configuration and logging | started |
 | 8. API documentation | to be written |
 | 9. Build, run, CI | started |
@@ -360,7 +360,7 @@ The application service keeps only the technical work:
    FOR UPDATE
    ```
 
-   PostgreSQL locks the rows in the order it returns them, so `ORDER BY id` keeps two opposite transfers from deadlocking. Fewer than two rows is "not found";
+   The SQL is schematic: Hibernate renders `PESSIMISTIC_WRITE` on PostgreSQL as `FOR NO KEY UPDATE` (§6.4). PostgreSQL locks the rows in the order it returns them, so `ORDER BY id` keeps two opposite transfers from deadlocking. Fewer than two rows is "not found";
 3. looks up a transfer of this cardholder with this idempotency key, before step 2 and again after it: a repeat of the same request (`Transfer.sameRequest`) returns the stored transfer and changes nothing; a different request under the same key is a conflict (`IdempotencyKeyReused`). The first look-up answers a repeat even after a card has been closed; the second sees a duplicate committed while this request waited for the locks, because the same request names the same cards and so waits on the same rows;
 4. calls `FundsTransfer.execute`, whose ownership check stays as the second line of defense; both lines answer "not found";
 5. saves the `Transfer`.
@@ -738,7 +738,7 @@ Every error, from a controller, the filter chain or the container (§3.3), is on
 | `request.not_acceptable` | 406 | The client accepts no JSON |
 | `request.unsupported_media_type` | 415 | The body is not `application/json` |
 | `request.too_large` | 413 | A request body above 16 KB, by its `Content-Length` or, for a chunked body, at the byte that crosses the limit |
-| `request.concurrent_modification` | 409 | Another request changed the same aggregate first (§2.8), or `uq_cards_idempotency_key` in a race of two issues with one key; the request may be retried, and a repeated issue then returns the stored card |
+| `request.concurrent_modification` | 409 | Another request changed the same aggregate first (§2.8), or `uq_cards_idempotency_key` in a race of two issues with one key, or a lock not granted within `lock_timeout` or a deadlock (§6.4); all reach the handler as Spring's `ConcurrencyFailureException`; the request may be retried, and a repeated issue then returns the stored card |
 | `auth.invalid_credentials` | 401 | Login with an unknown username, a wrong password or a suspended user: one answer for all three |
 | `auth.unauthenticated` | 401 | No token, an invalid or expired token, a token issued before the user's password was last set (#80), or the token's user is suspended (#12) |
 | `auth.forbidden` | 403 | The caller's role has no access to the path |
@@ -762,7 +762,7 @@ Every error, from a controller, the filter chain or the container (§3.3), is on
 | `card.insufficient_funds` | 409 | `InsufficientFunds` |
 | `card.balance_limit_exceeded` | 409 | `BalanceLimitExceeded` |
 | `card.has_balance` | 409 | `CardHasBalance` |
-| `card.number_conflict` | 409 | Two issues drew the same card number at once: `uq_cards_number_hash`; the request may be retried |
+| `card.number_conflict` | 409 | Two issues drew the same card number at once: `uq_card_number_hashes_number_hash`; the request may be retried |
 | `user.cardholder_not_active` | 409 | `CardholderNotActive` |
 | `user.cardholder_not_customer` | 409 | `CardholderNotCustomer` |
 | `user.holds_cards` | 409 | `UserHoldsCards` |
@@ -825,7 +825,7 @@ The role is checked by path, in the filter chain, and nowhere else. The first ma
 | Concern | Choice |
 |---|---|
 | Encryption at rest (R3, R16) | AES-256-GCM with a fresh random 96-bit nonce for every encryption, stored in one `bytea`: a key-version byte, the nonce, the ciphertext with its tag. The key-version byte is passed to GCM as associated data, so the tag covers the whole stored value, and any change to it, the version byte included, fails on decryption, and the fresh nonce makes one number encrypt differently every time, so ciphertexts reveal no equality |
-| Lookup | HMAC-SHA256 of the 16 digits with a second key under the unique index `uq_cards_number_hash`, for the uniqueness check and the race guard of §2.3. Equality is the only question ever asked of a card number |
+| Lookup | HMAC-SHA256 of the 16 digits with a second key under the unique index `uq_card_number_hashes_number_hash`, for the uniqueness check and the race guard of §2.3. Equality is the only question ever asked of a card number |
 | Keys | Two keys of 32 bytes. The hash key is as secret as the encryption key: with the BIN configured and the last four digits in clear, six digits are unknown, and the Luhn check digit among the last four leaves about a hundred thousand candidates per card, which the hash key and a copy of the table would test in well under a second. Two keys keep each to one purpose |
 | In clear | The last four digits, for the mask and the search (#54); the mask shows nothing more |
 | In memory | The full number exists only as a `CardNumber`, whose `toString()` is the mask, and is decrypted only when a card is loaded; it reaches no response, no log and no error |
@@ -878,7 +878,121 @@ The API list has no entry for logging; the OWASP Top 10 (2021) has, as A09 Secur
 
 ## 6. Persistence
 
-To be written. Fixed so far: the names of unique constraints and indexes are part of the API contract, because §4 maps them to error codes: `uq_users_username`, `uq_cards_number_hash`, `uq_cards_idempotency_key` on `idempotency_key`, `uq_transfers_idempotency_key` on `(cardholder_id, idempotency_key)`, `uq_card_block_requests_pending` (a partial unique index; PostgreSQL reports an index name in the constraint field of SQLSTATE `23505`, so it maps the same way).
+PostgreSQL (#53), reached through Spring Data JPA and Hibernate; Liquibase owns the schema (R18), and Hibernate only checks it (`spring.jpa.hibernate.ddl-auto=validate`), so the application starts only when its mapping and the migrated schema agree.
+
+### 6.1 Conventions
+
+| Topic | Rule |
+|---|---|
+| Names | Tables in plural snake_case, set on every entity by `@Table(name = "cards")` and so on, since Spring Boot's default naming strategy would give the singular `card`; columns in snake_case, as that strategy maps the fields |
+| Constraint and index names | Always explicit, never generated: `pk_<table>`, `fk_<table>_<column>`, `uq_<table>_<columns>`, `ck_<table>_<rule>`, `ix_<table>_<columns>`. The unique names are part of the API contract (§4.4) |
+| Identifiers | `uuid`, assigned by the service (UUID version 7, #26) |
+| Times | `timestamptz`, written from the shared `Clock` (§2.6); no column has a default |
+| Money | `numeric(19,2)` |
+| Enumerations | `varchar` holding the enum's name (`@Enumerated(EnumType.STRING)`), with a `CHECK` listing the allowed names |
+| Invariants | Each invariant of §2 that one row can show is repeated as a `CHECK`, the last line of defense (§2.5) |
+| Foreign keys | Every foreign key has an index, since PostgreSQL creates none for it; no row is ever deleted, so no foreign key cascades |
+
+### 6.2 Tables
+
+**`users`**
+
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | `uuid` | `pk_users` |
+| `username` | `varchar(50)` | not null; `uq_users_username`; `ck_users_username` (`^[a-z0-9._-]{3,50}$`) |
+| `password_hash` | `text` | not null; `text` holds any later algorithm's longer hash, such as Argon2's, under its new prefix (#86) |
+| `role` | `varchar(16)` | not null; `ck_users_role` |
+| `status` | `varchar(16)` | not null; `ck_users_status` |
+| `registered_at` | `timestamptz` | not null |
+| `password_changed_at` | `timestamptz` | not null; `ck_users_password_changed_at` (`password_changed_at >= registered_at`) |
+| `version` | `bigint` | not null |
+
+**`cards`**
+
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | `uuid` | `pk_cards` |
+| `cardholder_id` | `uuid` | not null; `fk_cards_cardholder_id` → `users`; `ix_cards_cardholder_id` |
+| `idempotency_key` | `uuid` | not null; `uq_cards_idempotency_key` |
+| `number_ciphertext` | `bytea` | not null; the stored value of §5.4; `ck_cards_number_ciphertext_length` (`octet_length(number_ciphertext) = 45`: one version byte, a 12-byte nonce, 16 bytes of ciphertext, a 16-byte tag) |
+| `last_four` | `char(4)` | not null; `ck_cards_last_four` (`^[0-9]{4}$`); `ix_cards_last_four` |
+| `expiry_date` | `date` | not null; the first day of the expiry month; `ck_cards_expiry_date` (`extract(day from expiry_date) = 1`) |
+| `state` | `varchar(16)` | not null; `ck_cards_state` |
+| `initial_balance` | `numeric(19,2)` | not null; `ck_cards_initial_balance` (`>= 0`) |
+| `balance` | `numeric(19,2)` | not null; `ck_cards_balance` (`>= 0`) |
+| `issued_at` | `timestamptz` | not null |
+| `closed_at` | `timestamptz` | `ck_cards_closed_at` (`closed_at >= issued_at`); `ck_cards_closed_empty` (`closed_at is null or balance = 0`) |
+| `version` | `bigint` | not null |
+
+**`card_number_hashes`**, the lookup of §6.3
+
+| Column | Type | Constraints |
+|---|---|---|
+| `card_id` | `uuid` | `pk_card_number_hashes`; `fk_card_number_hashes_card_id` → `cards` |
+| `number_hash` | `bytea` | not null; `uq_card_number_hashes_number_hash`; `ck_card_number_hashes_length` (`octet_length(number_hash) = 32`) |
+
+**`transfers`**
+
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | `uuid` | `pk_transfers` |
+| `cardholder_id` | `uuid` | not null; `fk_transfers_cardholder_id` → `users` |
+| `idempotency_key` | `uuid` | not null; `uq_transfers_idempotency_key` on `(cardholder_id, idempotency_key)`, which also serves the cardholder's look-ups |
+| `from_card_id` | `uuid` | not null; `fk_transfers_from_card_id` → `cards`; `ix_transfers_from_card_id` |
+| `to_card_id` | `uuid` | not null; `fk_transfers_to_card_id` → `cards`; `ix_transfers_to_card_id`; `ck_transfers_different_cards` (`from_card_id <> to_card_id`) |
+| `amount` | `numeric(19,2)` | not null; `ck_transfers_amount` (`> 0`) |
+| `executed_at` | `timestamptz` | not null |
+| `version` | `bigint` | not null |
+
+**`card_block_requests`**
+
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | `uuid` | `pk_card_block_requests` |
+| `card_id` | `uuid` | not null; `fk_card_block_requests_card_id` → `cards`; `ix_card_block_requests_card_id` |
+| `requested_by` | `uuid` | not null; `fk_card_block_requests_requested_by` → `users`; `ix_card_block_requests_requested_by` |
+| `requested_at` | `timestamptz` | not null |
+| `decision_outcome` | `varchar(16)` | `ck_card_block_requests_outcome` |
+| `decided_by` | `uuid` | `fk_card_block_requests_decided_by` → `users`; `ix_card_block_requests_decided_by` |
+| `decided_at` | `timestamptz` | `ck_card_block_requests_decided_at` (`decided_at >= requested_at`) |
+| `version` | `bigint` | not null |
+
+- `ck_card_block_requests_decision` makes the decision whole or absent: the three decision columns are all null or all set, as the `Decision` value object is (§2.2). Hibernate maps `Decision` as an embeddable, which it reads as `null` when all its columns are null.
+- `uq_card_block_requests_pending` is a partial unique index on `card_id` where `decision_outcome is null`: one pending request per card (§2.3).
+
+### 6.3 The card number's lookup hash
+
+The keyed hash of §5.4 lives in its own table, `card_number_hashes`, one row per card, written by the service in the transaction that issues the card:
+
+1. the service draws a number, computes its hash with the `util` hash and asks `existsByNumberHash`, drawing again while it exists (§2.3);
+2. it saves the card with `saveAndFlush`, so the card's row exists for the foreign key; the explicit flush makes the order certain instead of leaving it to Hibernate's flush rules for native statements;
+3. it inserts the card's hash row; a race that drew the same number meets `uq_card_number_hashes_number_hash`, answered 409 `card.number_conflict` (§4.4).
+
+The hash is a lookup structure for one question, "is this number taken", not a property of the card, so the `Card` aggregate and its mapping do not carry it, as §2.3 requires, and no Hibernate extension is needed to write two columns from one field. Both statements are native queries on `CardRepository`, `existsByNumberHash` and an `@Modifying` insert, with no entity for the table. The service is the one path that issues a card, and an integration test checks that every card has its hash row.
+
+### 6.4 Queries
+
+- **Derived status.** With `month` the first day of the business date's month (§2.6): `EXPIRED` is `expiry_date < :month`; `ACTIVE` is `state = 'ACTIVE' and expiry_date >= :month`; `BLOCKED` is `state = 'BLOCKED' and expiry_date >= :month`. A card is valid through the last day of its expiry month, and storing that month's first day turns "expired" into one comparison.
+- **Open cards only.** Every card query adds `closed_at is null`, so a closed card exists for no one (#19).
+- **Ownership.** Every cardholder query has `cardholder_id = :caller` in its `WHERE` clause (§5.3).
+- **Filters** are Spring Data `Specification`s; the username prefix escapes its wildcards (§4.3).
+- **Locks.** A transfer locks its two cards ordered by id (#48); the last-admin rule locks the admins' rows (§2.3); an owner that creates another aggregate is loaded with `OPTIMISTIC_FORCE_INCREMENT` (#47). Everything else relies on `@Version` under PostgreSQL's default `READ COMMITTED`. Hibernate 7.4 renders `PESSIMISTIC_WRITE` on PostgreSQL as `FOR NO KEY UPDATE`: two transfers on one card still exclude each other, and inserting a `transfers` row does not wait on its cards' locks for the foreign-key check.
+- **Bounded waits.** The application's connections set `lock_timeout=5s` and `idle_in_transaction_session_timeout=30s` through the `options` parameter of the JDBC URL. The first bounds how long a request waits for a row lock; the second makes PostgreSQL end a session that stays idle inside a transaction, so a stuck transaction cannot hold its locks for long. A lock not granted in time (SQLSTATE `55P03`) and a deadlock (`40P01`) reach Spring as `PessimisticLockingFailureException` or its subclass `CannotAcquireLockException`: Hibernate 7.4 chooses between them by the transaction's rollback mark and the lock's timeout, not by the SQLSTATE alone; a stale version arrives as `OptimisticLockingFailureException`. One handler on their common parent, `ConcurrencyFailureException`, answers all of them with 409 `request.concurrent_modification`, which may be retried (§4.4). One test holds a row lock from a second connection, with `lock_timeout` lowered to 200 ms, and expects the 409; another has two transactions lock two rows in opposite order and expects the 409 for the one PostgreSQL chooses as the deadlock's victim.
+
+### 6.5 Mapping
+
+- Identifiers, references and event times map through the converters of §2.5, and the typed-identifier mapping is settled by the first test of phase 2 (§2.8).
+- `Money` maps to `numeric(19,2)` and `ExpiryDate` to the first day of its month, each through a converter in `entity`; `CardNumber` maps to `number_ciphertext` through the encrypting converter in `repository` (§3.1).
+
+### 6.6 Migrations
+
+- **Layout.** YAML in `src/main/resources/db/migration` (R18): a master changelog, `db.changelog-master.yaml`, includes one file per change in order, named `NNNN-<what>.yaml` (`0001-create-users.yaml`).
+- **One changeset per change**, with an id equal to the file name and one author. An applied changeset never changes, since Liquibase checks its checksum; a correction is a new changeset.
+- **Every changeset has a rollback.** Liquibase derives it for `createTable`, `createIndex` and `addForeignKeyConstraint`; each `sql` change carries an explicit `rollback` block (`DROP CONSTRAINT`, `DROP INDEX`).
+- **Explicit names.** Every table, constraint and index is created with the name of §6.2. `CHECK` constraints and the partial unique index are written as `sql` changes inside the YAML changesets, so each keeps its explicit name and its exact PostgreSQL form.
+- **Startup.** Liquibase migrates when the service starts, before Hibernate validates the mapping.
+- **Tests.** Integration tests run the same changelog on PostgreSQL in Testcontainers. One test runs Liquibase's `updateTestingRollback` command on an empty database, which applies the changelog, rolls it back and applies it again, so a rollback that does not work fails the build before it is needed; one test checks every constraint name of §4.4 against `pg_constraint` and `pg_indexes` (§10).
 
 ## 7. Configuration and logging
 
@@ -949,6 +1063,7 @@ To be completed. Recorded so far:
 - **A new card hash key:** it changes every hash, so one migration decrypts each number and writes its new hash, while the unique index guards the result.
 - **Another service verifies the tokens:** the signing moves to an asymmetric algorithm, so verifiers hold only a public key.
 - **Many users behind one NAT:** they share the per-address budget of #81; a deployment that serves such networks raises it or moves the throttle to a gateway.
+- **Lists grow large:** composite indexes for the default sorts, such as `(cardholder_id, issued_at desc, id)` where `closed_at is null`; until then the foreign-key indexes serve the lists.
 - **A third user state appears**, such as locking after failed logins: `UserStatus` gains a value; nothing else changes.
 
 ## 14. Approaches
@@ -1067,3 +1182,9 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 90 | Request context | A filter before Spring Security creates a request id and puts it and the client address into the MDC, also on the `ERROR` dispatch; a filter after the token check adds the caller's id; every response carries `X-Request-Id` | Services log audit events without HTTP types, every line of one request shares its id, the error page's lines included, and a client can quote the id |
 | 91 | Request id in errors | *Changed* §2.3, §4.2, §4.4: every problem+json carries `requestId`, the value of `X-Request-Id`, and `instance` stays the request path; the block request's path variable and parameter become `blockRequestId` | An error read without its headers still leads to its log lines, a 500 says nothing else, and no response uses one name for two things |
 | 92 | Request size | *Changed* §4.1, §4.4: a request body above 16 KB is 413 `request.too_large`; Jackson's read constraints bound string length and nesting depth | The largest request is well under 1 KB, so a bigger body is never legitimate, and the server reads no more than it needs |
+| 93 | Schema names | Plural snake_case tables; explicit names for every constraint and index: `pk_`, `fk_`, `uq_`, `ck_`, `ix_` followed by the table and the columns or rule | A name says what broke, the unique names stay a stable contract (§4.4), and no generated name differs between databases |
+| 94 | Card number lookup | *Changed* §4.4, §5.4: the keyed hash lives in `card_number_hashes`, one row per card, written by the service in the issuing transaction; its unique index is `uq_card_number_hashes_number_hash` | The hash answers one lookup question and is no property of the card, so `Card` stays as §2 defines it and no Hibernate extension writes two columns from one field |
+| 95 | Expiry in the database | The first day of the expiry month, as `date`, with a `CHECK` on the day | "Expired" becomes one comparison with the first day of the current month |
+| 96 | Column types | `uuid`, `timestamptz`, `numeric(19,2)`, enumerations as `varchar` with a `CHECK`; every one-row invariant repeated as a `CHECK`; every foreign key indexed and none cascading | The database refuses what the domain refuses, and no delete exists to cascade |
+| 97 | Migrations | Liquibase YAML, one changeset per file under a master changelog; every changeset has a rollback, and one integration test runs Liquibase's `updateTestingRollback`; `CHECK`s and the partial index as `sql` changes with explicit names; Hibernate `validate` at startup | The schema has one owner and one history, the application starts only on a schema that matches its mapping, and a broken rollback fails the build, not a deployment |
+| 98 | Bounded waits | *Changed* §4.4: connections set `lock_timeout=5s` and `idle_in_transaction_session_timeout=30s`; a lock timeout, a deadlock and a stale version are handled through their common parent `ConcurrencyFailureException` and answer 409 `request.concurrent_modification` | A request never waits without end on a row lock, a stuck transaction cannot hold its locks, and none of these cases becomes a 500, whichever subclass a given Hibernate version raises |
