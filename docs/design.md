@@ -14,8 +14,8 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 | 6. Persistence | **written, reviewed** |
 | 7. Configuration and logging | **written, reviewed** |
 | 8. API documentation | **written, reviewed** |
-| 9. Build, run, CI | written |
-| 10. Testing strategy | started |
+| 9. Build, run, CI | **written, reviewed** |
+| 10. Testing strategy | written |
 | 11. Delivery phases | to be written |
 | 12. Requirements traceability | started |
 | 13. Revisit triggers | started |
@@ -1021,7 +1021,7 @@ Settings with defaults in `application.yml`, each overridable the same way: `ban
 - **Development secrets.** `docker compose up --build` works from a clean clone without any setup step, because Compose reads the committed `.env.example`, which holds a development-only value for every secret of the table except the database password; that one is the default of a variable in `docker-compose.yml`, shared by PostgreSQL and the service (§9.3). An optional `.env` overrides them all. The optional `.env` is an `env_file` entry with `required: false`, which needs Docker Compose 2.24 or later; the README states that version. The values look like what they are (`dev-only-…`), and the secret scanner allows `dev-only-…` values in `.env.example` and `docker-compose.yml` by explicit, narrow entries rather than by a general exclusion.
 - **The guard.** Outside the `dev` profile a check in `config` refuses to start when any secret of the table still holds a `dev-only-…` value, so a deployment cannot run on the published keys (#56).
 - **Secrets in memory** are bound as a type that hides its value (§5.5).
-- **Database sessions.** `lock_timeout` and `idle_in_transaction_session_timeout` (§6.4) are passed to the driver through `spring.datasource.hikari.data-source-properties.options`, not through the URL, so a deployment that sets its own `SPRING_DATASOURCE_URL` keeps them.
+- **Database sessions.** `lock_timeout` and `idle_in_transaction_session_timeout` (§6.4) are passed to the driver through `spring.datasource.hikari.data-source-properties.options`, not through the URL, so a deployment that sets its own `SPRING_DATASOURCE_URL` keeps them. The same properties set `logServerErrorDetail=false` (§7.2).
 - **Time.** The `Clock` bean is UTC, and the business time zone comes from `bank.time-zone`; the JVM's default zone affects nothing, and ArchUnit bans every call that would read it, `ZoneId.systemDefault()`, `TimeZone.getDefault()`, `java.util.Date` and `java.util.Calendar` included (§3.4). The image also sets `TZ=UTC` (§9).
 
 ### 7.2 Logging
@@ -1032,6 +1032,8 @@ Settings with defaults in `application.yml`, each overridable the same way: `ban
 - **Levels.** A 4xx is an expected answer, logged at `DEBUG` with its `code`; a 500 is logged at `ERROR` with its stack trace and request id, the only place its cause appears (§4.4). The root level is `INFO`.
 - **No request value is quoted.** A parser's message quotes the value it could not read (Jackson's `Cannot deserialize … from String "…"`), and that value may be a password typed into the wrong field. So a 4xx logs its `code`, never the exception's message; a response's `detail` is written from the `code`, never from an exception; and no Bean Validation message uses `${validatedValue}`. A test sends a password in the `amount` field and finds it neither in the response nor in the log.
 - **Never logged:** passwords, tokens, the `Authorization` header, card numbers, keys, request and response bodies. SQL and bind-parameter logging is enabled in no profile, since bind values include password hashes and ciphertexts. Value objects guard the rest by their `toString()`: `CardNumber` shows the mask, `PasswordHash` and the secret type hide their value.
+- **A database error is logged once, by the error boundary.** The driver runs with `logServerErrorDetail=false`, so no exception message holds PostgreSQL's detail, `Key (…)=(…)` or, for a `CHECK`, `Failing row contains (…)` with every column of the row; Hibernate's `SqlExceptionHelper` is silenced (`logging.level.org.hibernate.engine.jdbc.spi.SqlExceptionHelper: OFF`), since it would log each SQL error again with that detail. The driver still parses the error's structured fields, so the translator of #52 reads the constraint name as before, and Hibernate's own message shows the statement with `?` placeholders, not values. A test provokes a unique violation through the API and a `CHECK` violation by a direct insert, and finds neither a username nor a row value in the log.
+- PostgreSQL's own log, which records an error with its detail and statement, is the database's and outside this design: the composed stack holds only development data, and a deployment sets it in its PostgreSQL configuration (§1.4).
 - **A test** captures the log of a whole flow, from login to a transfer, and finds no password, token or card number in it (§5.4).
 
 ### 7.3 Audit and request context
@@ -1173,6 +1175,7 @@ The `Makefile` names every command a contributor or CI runs, so both run the sam
 | `make smoke` | Starts the stack, runs the README's walkthrough, then the tests tagged `smoke` against it, and checks the exit code of a graceful stop |
 | `make requirement R=<n>` | The tests of one requirement (§12) |
 | `make openapi` | Regenerates `docs/openapi.yaml` (§8.3) |
+| `make mutation` | PIT on `entity`, a report without a threshold (§10.4) |
 
 The README gives the raw command next to each target it mentions, so a reader without `make` loses nothing.
 
@@ -1225,7 +1228,73 @@ The README gives the raw command next to each target it mentions, so a reader wi
 
 ## 10. Testing strategy
 
-To be written. Fixed so far: the ArchUnit rules of §3.4 run with the unit tests; one integration test per mapped constraint provokes the violation and expects its `code`; one test checks every name in the §4 table against the schema (`pg_constraint`, `pg_indexes`), so renaming a constraint in a migration breaks the build, not a client. ArchUnit lets only the constraint translator of §4 depend on `org.postgresql..`, so a change of driver touches one class. A unit test feeds the translator a `PSQLException` built from a raw protocol message (`ServerErrorMessage` with the fields `C`, `M`, `n`) whose text is Russian and whose `n` names `uq_users_username`, and expects 409 `user.duplicate_username`; the integration tests run on the English `postgres` image and could not show the locale problem. The traceability test of §12 runs with the other tests.
+Each kind of test proves what the others cannot: the domain's rules on real objects, the service's decisions in isolation, the HTTP contract on a slice, and everything the database, the transaction and the filter chain provide on the running application.
+
+### 10.1 Levels
+
+| Level | Where | Tools | Proves |
+|---|---|---|---|
+| Domain unit tests (R22) | `entity`, `*Test` | JUnit Jupiter and AssertJ; no Spring, no mocks; a fixed `Clock` and a seeded `SplittableRandom` (#41) | Every rule of §2 on real aggregates and value objects: each method's checks and each error, money arithmetic, the derived statuses, the atomicity of `FundsTransfer` in memory |
+| Service unit tests | `service`, `*Test` | Mockito for repositories | The decisions a service makes itself: drawing a card number again, the idempotency branches, the self-modification and last-admin rules, the order of steps in an approval. A test asserts an outcome, never only that a mock was called |
+| Controller slice tests | `controller`, `*Test` | `@WebMvcTest` with MockMvc, the security configuration imported, services mocked | The HTTP contract of each endpoint: status, body and headers, validation and its field codes, every JSON setting of §4.1, the mapping of each error category to problem+json |
+| Unit tests of adapters | `security`, `exception`, `util`, `config` | JUnit Jupiter | The cipher and the keyed hash, the throttle's keys and windows, the constraint translator with a Russian `ServerErrorMessage` (#52), the startup checks of #56 |
+| Integration tests | each package, `*IT` | `@SpringBootTest` on a random port, Testcontainers PostgreSQL, a real HTTP client | Everything a mock would fake: persistence and migrations, constraints, locks and races, transactions, the filter chain, the audit log, the served specification |
+| Architecture tests | test root | ArchUnit (§3.4) | The package, dependency, transaction, error and time rules |
+| Smoke test | test root, tag `smoke` | A black-box HTTP client against the composed stack (§9.4) | The image, Compose and the README's walkthrough work together |
+
+The starter's test directories, `controller` and `service`, hold the slice and the service tests; every other package has its own test package beside it, and shared support lives in the test root, as the starter's notes describe.
+
+### 10.2 Integration test infrastructure
+
+- **One database per run.** A single PostgreSQL container, started once for the whole run and bound through `@ServiceConnection`, with its image read from `docker-compose.yml` (§9.3); Liquibase migrates it as in production.
+- **One application context.** Every integration test uses one composed annotation, `@IntegrationTest`, so Spring caches a single context and the run starts the application once. No integration test uses `@MockitoBean` or its own properties, since either would start a second context with a second connection pool: the test clock, the race gate and the throttle below are real beans of the one context. The context sets `lock_timeout` to one second through the same Hikari property as production (§7.1), so the lock tests finish quickly; the waiting session is the application's, not the test's, so only the application's setting can shorten the wait. The test PostgreSQL runs with `deadlock_timeout=100ms` (`-c deadlock_timeout=100ms` on the container's command), well under the one-second `lock_timeout`, so the deadlock test always meets PostgreSQL's deadlock detection first; the test finds `deadlock detected` in the PostgreSQL container's log (`getLogs()`), so it proves a deadlock and not just any 409, while the service's log holds only the code (§7.2). The startup checks of #56 and the key formats are tested with `ApplicationContextRunner` on the configuration classes alone, without the application.
+- **Clean state.** After each test, a JUnit extension truncates every table except Liquibase's own and runs the bootstrap of the first admin again, so every test starts as the real service starts: one admin, nothing else; a test creates the other users it needs through its builders. The same extension resets the throttle and the test clock, since both live outside the database: every test comes from `127.0.0.1`, and failed logins across the run would otherwise exceed the per-address limit halfway through. Tests are not `@Transactional`: a test that rolled back its own transaction would hide the commits, locks and conflicts that §2, §4 and §6 depend on.
+- **Controlled time.** The context's `Clock` is a mutable test clock, so a test moves time to expire a card, a token or a throttle window without waiting; no test sleeps.
+- **Concurrency.** A barrier on the client side aligns only the start of two requests: inside the server the first may commit before the second reads, and the second would then meet an ordinary domain refusal while the guard under test never runs. So a race on write skew holds both transactions between their read and their write with a race gate, a test `BeanPostProcessor` of the one context that wraps the owner's repository in a Spring AOP proxy (`ProxyFactory` with a `MethodInterceptor`, no AspectJ), inactive until a race test arms it and then holding each transaction on a `CountDownLatch` after it reads the owner; both read before either writes, and the test expects the conflict the guard gives, `request.concurrent_modification` for the three cases of #47 and `block_request.pending_exists` for two block requests, not just any refusal. Production code holds no hook for it.
+- **The money invariant.** After every integration test the same extension checks that the balances of all cards add up to their initial balances (§2.3), so any test that moved money wrongly fails, whatever it asserted itself.
+- **Keys.** Tests generate their own keys and never use the values of `.env.example` (§7.1).
+
+### 10.3 Tests the design calls for
+
+Gathered from the sections that decided them, so none is lost in phase planning:
+
+| Area | Tests | Section |
+|---|---|---|
+| Domain | Every method's rules and errors; a refused credit leaves both balances unchanged in memory; an event method sets its time to exactly `now` and changes no other field | §2.3, §2.5 |
+| Mapping | The first test of phase 2: typed identifiers in both roles, converters, queries, paging, MapStruct, `persist` without an extra `SELECT`, `@Immutable` with `@Version`, forced increments | §2.8 |
+| Atomicity | A refused credit and a refused approval leave nothing in the database, and no `Transfer` row | §2.3 |
+| Races | Promotion against issue, suspension against issue, close against a block request, two pending block requests, each held by the race gate and expecting its own conflict; two issues and two transfers under one idempotency key | §2.3, §4.2, §10.2 |
+| Locks | A lock wait beyond `lock_timeout` and a deadlock both answer 409 | §6.4 |
+| Constraints | Each mapped constraint provokes its code; every name of §4.4 exists in `pg_constraint` or `pg_indexes`; the translator maps a Russian-locale error; an unknown name answers 500 | §4.4, §6 |
+| Migrations | `updateTestingRollback` on an empty database | §6.6 |
+| Errors | Every code of §4.4, field codes included, provoked once; the table of codes equals the catalog in both directions; a fault in a filter keeps its status, its format and its request id | §3.3, §4.4, §7.3 |
+| Requests | Each JSON setting; an oversized body by `Content-Length` and chunked; deep nesting; a password in a wrong field reaches neither the response nor the log; the username filter's escaped wildcards | §4.1, §4.3, §7.2 |
+| Security | Every endpoint as nobody, `USER` and `ADMIN`; another cardholder's ids answer 404; the documentation paths answer 200 without a token; tokens refused for `alg: none`, a wrong key, expiry, a missing `iat`, a password changed after `iat`, a suspended user; passwords at 72 and 73 bytes; the throttle by pair, by address and by IPv6 prefix | §5 |
+| Card numbers | No 16-digit number in a `cards` row; a changed ciphertext byte fails decryption; every card has its hash row | §5.4, §6.3 |
+| Logs | No password, token or card number in the log of a whole flow; each audit event with its fields; one request id in a response and its log lines | §7.2, §7.3 |
+| Documentation | The served specification equals `docs/openapi.yaml`; Swagger UI opens without a token | §8.3 |
+| Traceability | Every requirement has its evidence | §12 |
+
+### 10.4 Coverage
+
+JaCoCo merges the unit and the integration tests and fails `verify` below these thresholds:
+
+| Scope | Lines | Branches |
+|---|---|---|
+| `entity` | 95% | 95% |
+| `service` | 90% | 85% |
+| The whole code | 80% | 70% |
+
+These are three JaCoCo `check` rules: one per package for `entity` and `service`, one for the bundle. The application class and the classes MapStruct generates are excluded; nothing else is. The bar is highest where the graded rules live and the tests are cheapest, and lower for adapters, whose remaining branches are mostly startup failures.
+
+**Mutation testing** reports, without a threshold, how many changes to `entity` the tests notice: PIT runs on that package alone through `make mutation`, outside `verify`. Coverage says the code ran; mutation testing says the tests would see it change. The PIT plugin for JUnit was last built against JUnit Platform 1.x and takes the launcher from the project, so whether it runs on JUnit 6 is checked with the first domain tests of phase 2; if it does not, PIT moves to §13 instead.
+
+### 10.5 Conventions
+
+- A test's name states the behavior it proves, such as `transferFailsWhenTheBalanceIsInsufficient`; its body reads given, when, then.
+- AssertJ for every assertion. Mockito appears only in service and slice tests.
+- Test data comes from small builders in the test root (`aCard().blocked().build()`), so a test names only what matters to it.
+- No test sleeps, no test retries, and a flaky test is a defect to fix, never to rerun.
 
 ## 11. Delivery phases
 
@@ -1410,3 +1479,9 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 116 | Repository settings | A ruleset on `main` requiring the four jobs and merge commits; CodeQL default setup; secret scanning with push protection; Dependabot alerts with automatic dependency submission | Nothing reaches `main` unchecked, and GitHub's own scanners watch the code, the history and every transitive dependency |
 | 117 | Dependency updates | Dependabot weekly for Maven, Docker, Compose, Actions and pre-commit; minor and patch grouped per ecosystem, majors alone, `chore(deps)`; PostgreSQL majors ignored | Updates arrive small and reviewable, in the commit convention of the repository, and a database major stays a decision |
 | 118 | pre-commit | The basic checks, gitleaks, hadolint, `conventional-pre-commit` and `spotless:check` | A contributor meets CI's refusals before the commit, not after the push |
+| 119 | Test levels | Domain unit tests without mocks; service unit tests with mocked repositories for the service's own decisions; controller slices with MockMvc; integration tests on Testcontainers for everything a mock would fake; ArchUnit; a black-box smoke test | Each level proves what the others cannot, and the starter's `service` and `controller` test directories hold what their notes describe |
+| 120 | Integration tests | One PostgreSQL container and one application context per run, with no `@MockitoBean` and no per-test properties; tables truncated and the first admin bootstrapped again after each test, the throttle and the clock reset, never a rolled-back test transaction; races on write skew held between read and write by a race gate, a test `BeanPostProcessor` proxy on the repository, and expecting their own conflict; startup checks on `ApplicationContextRunner`; the test PostgreSQL detects deadlocks after 100 ms | Tests stay fast and independent while commits, locks and conflicts stay real, and a race test proves the guard it names |
+| 121 | Money invariant in tests | After every integration test, the balances of all cards add up to their initial balances | Any defect that creates or loses money fails some test, even one that did not look for it |
+| 122 | Coverage | JaCoCo over unit and integration tests: 95% of lines and branches in `entity`, 90% and 85% in `service`, 80% and 70% for the whole code; only the application class and generated mappers excluded | The bar is highest where the graded rules live, and no code is excluded to make a number |
+| 123 | Mutation testing | PIT on `entity` as a report through `make mutation`, outside `verify`; its support of JUnit 6 is checked in phase 2 | It shows whether the domain's tests would notice a changed rule, which coverage cannot; a report costs no build time and no flaky gate |
+| 124 | Database errors in logs | *Changed* §7.1, §7.2: the driver runs with `logServerErrorDetail=false`; Hibernate's `SqlExceptionHelper` logs nothing; the error boundary is the one place that logs a database error | PostgreSQL's details quote row values, a unique key or, for a `CHECK`, the whole failing row with its password hash and ciphertext, and none of them may reach a log |
