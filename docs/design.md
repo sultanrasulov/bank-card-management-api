@@ -8,8 +8,8 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 |---|---|
 | 1. Goal and scope | **written, reviewed** |
 | 2. Domain model | **written, reviewed** |
-| 3. Architecture | written |
-| 4. HTTP API | started |
+| 3. Architecture | **written, reviewed** |
+| 4. HTTP API | **written, reviewed** |
 | 5. Security | started |
 | 6. Persistence | started |
 | 7. Configuration and logging | started |
@@ -171,6 +171,7 @@ One term per concept, used the same way in code, tests, the API and documents. F
 | **Block / Activate** | An admin moves a card from `ACTIVE` to `BLOCKED` and back |
 | **Close** | An admin closes a card. A closed card no longer exists for anyone; transfers that name it stay in the history |
 | **Transfer** / **Execute** | An executed movement of money between two cards of the same cardholder |
+| **Idempotency key** | A UUID the client chooses for one card issue or one transfer; repeating the request with the same key returns the same card or transfer instead of creating another |
 | **Block request** / **Submit** | A cardholder's request to block one of their cards |
 | **Decision** | The outcome of a block request: **approve**, **reject** or **cancel** |
 | **Business date** | "Today" in the bank's time zone |
@@ -201,10 +202,11 @@ Every value object is an immutable `record` that validates itself in its constru
 
 | Type | Holds | Rules and behavior |
 |---|---|---|
-| `Money` | `BigDecimal`, scale 2 | Not negative and at most `99 999 999 999 999 999.99`, the largest value `NUMERIC(19,2)` holds, so an oversized amount is a 400, never a database error; at most two fraction digits, never rounded (`10.005` is invalid); `plus` (a result above the maximum is an error), `minus` (a negative result is an error), `isZero`, `isPositive`, comparison. The currency is implied (RUB) |
+| `Money` | `BigDecimal`, scale 2 | `parse(String)` accepts only the text form `PATTERN`, `^\d{1,17}(\.\d{1,2})?$`, and then the rules below, so the API's validation and its documented pattern come from this type. Not negative and at most `99 999 999 999 999 999.99`, the largest value `NUMERIC(19,2)` holds, so an oversized amount is a 400, never a database error; at most two fraction digits, never rounded (`10.005` is invalid); `plus` (a result above the maximum is an error), `minus` (a negative result is an error), `isZero`, `isPositive`, comparison. The currency is implied (RUB) |
 | `CardNumber` | 16 digits | Format and Luhn check digit; `generate(bin, random)` draws the digits after the bank's prefix and appends the check digit, so the Luhn rule lives in this one type; `lastFour()`, `masked()`. `toString()` returns the mask, so a card number cannot reach a log by accident |
 | `ExpiryDate` | `YearMonth` | `isExpiredOn(LocalDate)`; `defaultFor(issueDate)` is the issue month plus four years |
 | `Username` | string | Normalized to lower case with `Locale.ROOT` (a locale-sensitive conversion turns `I` into a dotless `ı` under a Turkish locale), then 3 to 50 characters from `[a-z0-9._-]`. `Admin` and `admin` are the same user; the login normalizes through the same type |
+| `IdempotencyKey` | `UUID` | Rejects `null` and the nil UUID. Chosen by the client; unique among cards, and unique per cardholder among transfers |
 | `PasswordHash` | string | Not blank. `toString()` hides the value. The domain never hashes or compares passwords; the security adapter does |
 
 **Event times**: one type per business event, so one moment cannot be assigned to another.
@@ -212,7 +214,7 @@ Every value object is an immutable `record` that validates itself in its constru
 | Type | Event |
 |---|---|
 | `sealed interface EventTime` | The common contract: `Instant value()`, `isBefore(EventTime)`. The list of permitted types is closed |
-| `RegisteredAt`, `IssuedAt`, `ClosedAt`, `ExecutedAt`, `RequestedAt`, `DecidedAt` | A user registered, a card issued, a card closed, a transfer executed, a block request submitted, a block request decided |
+| `RegisteredAt`, `PasswordChangedAt`, `IssuedAt`, `ClosedAt`, `ExecutedAt`, `RequestedAt`, `DecidedAt` | A user registered, a password set, a card issued, a card closed, a transfer executed, a block request submitted, a block request decided |
 
 **Composite**
 
@@ -246,14 +248,15 @@ So the application service loads the owner with `LockModeType.OPTIMISTIC_FORCE_I
 | `role` | `Role` | |
 | `status` | `UserStatus` | |
 | `registeredAt` | `RegisteredAt` | |
+| `passwordChangedAt` | `PasswordChangedAt` | When the password was last set: at registration, then at every change. Tokens issued before it are refused (§5) |
 | `version` | `Long` | Technical (§2.8) |
 
 | Method | Requires | Otherwise |
 |---|---|---|
-| `register(id, username, passwordHash, role, now)` | valid value objects | invalid |
-| `issueCard(cardId, number, expiryDate?, initialBalance, now, today)` returns `Card` | role is `USER`; status is `ACTIVE` | conflict (`CardholderNotCustomer`, `CardholderNotActive`) |
+| `register(id, username, passwordHash, role, now)` | valid value objects; sets `registeredAt` and `passwordChangedAt` from `now` | invalid |
+| `issueCard(cardId, idempotencyKey, number, expiryDate?, initialBalance, now, today)` returns `Card` | role is `USER`; status is `ACTIVE` | conflict (`CardholderNotCustomer`, `CardholderNotActive`) |
 | `changeRole(role)` | — sets the value; the same role again changes nothing | — |
-| `changePassword(passwordHash)` | — sets the value | — |
+| `changePassword(passwordHash, now)` | — sets the value and `passwordChangedAt` | — |
 | `suspend()` | status is `ACTIVE` | conflict |
 | `reactivate()` | status is `SUSPENDED` | conflict |
 
@@ -261,7 +264,7 @@ So the application service loads the owner with `LockModeType.OPTIMISTIC_FORCE_I
 
 Rules that span users, checked by the application service because they need the repository. The role rules below fire only when the role actually changes; setting `ADMIN` on an admin neither checks for the last admin nor takes its lock.
 
-- An admin cannot suspend or demote themselves.
+- An admin cannot suspend or demote themselves, nor set their own password through the admin's endpoint: every user changes their own password only by giving the current one (§4.2).
 - The last `ACTIVE` admin cannot be suspended or demoted. The service locks the admins' rows (`FOR UPDATE`) while it checks, so two admins cannot demote each other at the same moment.
 - A user who holds an open card cannot be promoted to `ADMIN` (conflict, `UserHoldsCards`). Demotion to `USER` has no condition.
 
@@ -275,10 +278,12 @@ Suspending a user does not touch their cards; an admin can still manage them.
 |---|---|---|
 | `id` | `CardId` | |
 | `cardholderId` | `UserId` | |
+| `idempotencyKey` | `IdempotencyKey` | The key of the request that issued the card |
 | `number` | `CardNumber` | Encrypted at rest (§5) |
 | `lastFour` | string | Copied from the number at issue, for the mask and the search |
 | `expiryDate` | `ExpiryDate` | |
 | `state` | `CardState` | |
+| `initialBalance` | `Money` | The balance at issue; never changes. With no top-ups (#18), the initial balances are the only source of money, so all balances always add up to all initial balances |
 | `balance` | `Money` | |
 | `issuedAt` | `IssuedAt` | |
 | `closedAt` | `ClosedAt`, nullable | Set when the card is closed |
@@ -286,20 +291,22 @@ Suspending a user does not touch their cards; an admin can still manage them.
 
 | Method | Requires | Otherwise |
 |---|---|---|
-| `issue(id, cardholderId, number, expiryDate?, initialBalance, now, today)`, package-private, called only by `User.issueCard` | expiry date not in the past; `ExpiryDate.defaultFor(today)` when none is given; initial balance not negative | invalid |
+| `issue(id, cardholderId, idempotencyKey, number, expiryDate?, initialBalance, now, today)`, package-private, called only by `User.issueCard` | expiry date not in the past; `ExpiryDate.defaultFor(today)` when none is given; initial balance not negative | invalid |
 | `status(today)` | — returns `EXPIRED` once the expiry date has passed, otherwise the state. `EXPIRED` wins over `BLOCKED` | — |
 | `block(today)` | status is `ACTIVE` | conflict (`CardNotActive`) |
 | `activate(today)` | status is `BLOCKED` | conflict (`CardNotBlocked`) |
-| `requireDebitable(amount, today)` | status is `ACTIVE`; amount positive and not above the balance | conflict (`CardNotActive`, `InsufficientFunds`) |
-| `requireCreditable(amount, today)` | status is `ACTIVE`; amount positive; the new balance within the `Money` maximum | conflict (`CardNotActive`, `BalanceLimitExceeded`) |
+| `requireDebitable(amount, today)` | status is `ACTIVE`; amount positive and not above the balance | invalid (`NonPositiveTransferAmount`); conflict (`CardNotActive`, `InsufficientFunds`) |
+| `requireCreditable(amount, today)` | status is `ACTIVE`; amount positive; the new balance within the `Money` maximum | invalid (`NonPositiveTransferAmount`); conflict (`CardNotActive`, `BalanceLimitExceeded`) |
 | `debit(amount, today)` | runs `requireDebitable` first, then changes the balance | as `requireDebitable` |
 | `credit(amount, today)` | runs `requireCreditable` first, then changes the balance | as `requireCreditable` |
 | `requestBlock(requestId, requester, now, today)` returns `CardBlockRequest` | the requester holds the card; status is `ACTIVE` | not found (`CardNotFound`) for another user's card; conflict (`CardNotActive`) |
 | `close(now)` | not closed; balance is zero; `now` not before `issuedAt`. Any status | conflict (`CardHasBalance`) |
+| `sameIssue(cardholderId, initialBalance, expiryDate?)` | — true when the cardholder and the initial balance are equal and the expiry date is absent or equal: the request repeats the one that issued the card | — |
 | `isHeldBy(UserId)` | — | — |
 
 - Card numbers are unique. Persistence enforces it with a keyed hash of the number under a unique index (§6); the domain does not know the mechanism.
 - A card number comes from `CardNumber.generate(bin, random)`. The source of randomness is passed in, like time: the domain owns neither the clock nor the random generator. Its type is `java.util.random.RandomGenerator`: production injects a `SecureRandom` bean (which implements it), tests pass `new SplittableRandom(42)`. A `SecureRandom` would not make tests repeatable: the Linux default, `NativePRNG`, only adds a seed to its entropy instead of replaying from it. The bank's prefix (BIN) comes from configuration.
+- The application service first looks up the card with the request's idempotency key, whoever holds it: the caller is an admin, not the cardholder, so the key is unique among all cards. A repeat (`sameIssue`) returns the stored card and issues nothing; a different request under the same key, another cardholder included, is a conflict (`IdempotencyKeyReused`). Two repeats in flight at once both pass the look-up; one commits, and the other ends in a stale-version or unique-key conflict (the forced version increment of #47 happens at commit, after the insert), both answered as `request.concurrent_modification`; repeating it returns the stored card. The unique index on `idempotency_key` is the last guard (§6).
 - The application service checks the keyed hash with `existsByNumberHash` and draws again, up to a fixed number of attempts. It cannot retry after a unique-index violation instead: the failed statement marks the transaction rollback-only. The unique index stays as the guard against a race, answered with 409.
 
 #### Transfer
@@ -308,13 +315,15 @@ Suspending a user does not touch their cards; an admin can still manage them.
 |---|---|
 | `id` | `TransferId` |
 | `cardholderId` | `UserId` |
+| `idempotencyKey` | `IdempotencyKey` |
 | `fromCardId` | `CardId` |
 | `toCardId` | `CardId` |
 | `amount` | `Money` |
 | `executedAt` | `ExecutedAt` |
 
-- A record of a fact: created only by its package-private factory `Transfer.record(id, cardholderId, fromCardId, toCardId, amount, now)`, which only `FundsTransfer` calls, and never changed afterwards.
-- Invariants: the two cards differ (otherwise invalid, `SameCardTransfer`, checked by `Transfer.requireDifferentCards`); the amount is positive.
+- A record of a fact: created only by its package-private factory `Transfer.record(id, cardholderId, idempotencyKey, fromCardId, toCardId, amount, now)`, which only `FundsTransfer` calls, and never changed afterwards.
+- Invariants: the two cards differ (otherwise invalid, `SameCardTransfer`, checked by `Transfer.requireDifferentCards`); the amount is positive (otherwise invalid, `NonPositiveTransferAmount`, checked by `Transfer.requirePositive`).
+- One idempotency key gives one transfer per cardholder: a unique index on `(cardholder_id, idempotency_key)` (§6). `Transfer.sameRequest(fromCardId, toCardId, amount)` tells a repeat of the request from a different request under the same key.
 - Only executed transfers are recorded; failed attempts are not.
 
 #### Domain service: FundsTransfer
@@ -322,8 +331,9 @@ Suspending a user does not touch their cards; an admin can still manage them.
 Moving money changes two `Card` aggregates and belongs to neither, nor to the `Transfer` that records it; it is the textbook domain service (Evans, *Domain-Driven Design*, the funds transfer example). `FundsTransfer` is a stateless class in `entity`, with no Spring and no repository:
 
 ```java
-public static Transfer execute(TransferId id, UserId cardholder, Card from, Card to,
-                               Money amount, Instant now, LocalDate today)
+public static Transfer execute(TransferId id, UserId cardholder, IdempotencyKey key,
+                               Card from, Card to, Money amount,
+                               Instant now, LocalDate today)
 ```
 
 It checks everything first and changes state only when nothing can fail any more, so the operation is atomic in memory, not only through a database rollback. "Check, then change" holds inside a domain operation, here and in each aggregate method; where the application service coordinates several aggregates, as in approving a block request, the transaction gives atomicity (§2.7):
@@ -351,8 +361,9 @@ The application service keeps only the technical work:
    ```
 
    PostgreSQL locks the rows in the order it returns them, so `ORDER BY id` keeps two opposite transfers from deadlocking. Fewer than two rows is "not found";
-3. calls `FundsTransfer.execute`, whose ownership check stays as the second line of defense; both lines answer "not found";
-4. saves the `Transfer`.
+3. looks up a transfer of this cardholder with this idempotency key, before step 2 and again after it: a repeat of the same request (`Transfer.sameRequest`) returns the stored transfer and changes nothing; a different request under the same key is a conflict (`IdempotencyKeyReused`). The first look-up answers a repeat even after a card has been closed; the second sees a duplicate committed while this request waited for the locks, because the same request names the same cards and so waits on the same rows;
+4. calls `FundsTransfer.execute`, whose ownership check stays as the second line of defense; both lines answer "not found";
+5. saves the `Transfer`.
 
 A transfer changes two aggregates in one transaction. That breaks the "one aggregate per transaction" guideline on purpose: money needs strong consistency, and both cards belong to the same cardholder.
 
@@ -411,13 +422,13 @@ Two threats, each closed by its own layers:
 
 | Rule | How it holds |
 |---|---|
-| A write-once field has exactly one writer | ArchUnit, on bytecode: every field of type `*Id`, `EventTime`, `CardNumber`, `ExpiryDate` or `Username`, and `lastFour`, is written by exactly one method of its class (a factory or an event method) |
-| An event time is made only by its event | ArchUnit: `new IssuedAt(…)` is called only in `Card.issue`, `new ClosedAt(…)` only in `Card.close`, and so on for every `EventTime`; converters and tests are exempt |
+| A write-once field has exactly one writer | ArchUnit, on bytecode: every field of type `*Id`, `IdempotencyKey`, `EventTime`, `CardNumber`, `ExpiryDate` or `Username`, and `lastFour` and `initialBalance`, is written by exactly one method of its class (a factory or an event method) |
+| An event time is made only by its event | ArchUnit: `new IssuedAt(…)` is called only in `Card.issue`, `new ClosedAt(…)` only in `Card.close`, `new PasswordChangedAt(…)` only in `User.register` and `User.changePassword`, and so on for every `EventTime`; converters and tests are exempt |
 | A mutable field changes only through the aggregate's behavior | No setters; ArchUnit: fields in `entity` are written only by methods of their own class |
 | The domain stays plain Java | ArchUnit: classes in `entity`, `FundsTransfer` included, depend on no Spring type; `jakarta.persistence` and `org.hibernate.annotations` are allowed |
 | The single writer cannot run twice | State checks: closing a closed card or deciding a decided request is a conflict |
 | A refused operation leaves nothing half-done | `FundsTransfer` checks everything before the first change (§2.3); every domain error is unchecked and rolls the whole use case back (§2.7); a unit test and an integration test pin a refused credit |
-| A field fixed at creation never reaches an `UPDATE` | `@Column(updatable = false)` on `id`, `username`, `registeredAt`, `cardholderId`, `number`, `lastFour`, `expiryDate`, `issuedAt`, `executedAt`, `cardId`, `requestedBy`, `requestedAt`. Forbidden on `closedAt` and `decision`: they are written by an `UPDATE` after creation |
+| A field fixed at creation never reaches an `UPDATE` | `@Column(updatable = false)` on `id`, `username`, `registeredAt`, `cardholderId`, `number`, `lastFour`, `expiryDate`, `initialBalance`, `issuedAt`, `idempotencyKey`, `executedAt`, `cardId`, `requestedBy`, `requestedAt`. Forbidden on `closedAt` and `decision`: they are written by an `UPDATE` after creation |
 | Invalid combinations cannot be represented | `Decision` exists whole or not at all; `EXPIRED` cannot be stored |
 | `version` is never written by code | Only Hibernate writes it, through reflection; ArchUnit: zero writers |
 | Mapping to DTOs loses nothing silently | MapStruct with `unmappedTargetPolicy = ERROR` |
@@ -471,13 +482,13 @@ Every domain error extends `DomainException`, which extends `RuntimeException`. 
 
   ArchUnit enforces it: classes in `service` contain no try/catch block at all (`JavaCodeUnit.getTryCatchBlocks()`). Services need none: a card number is drawn again after an `exists` check, races are caught by the database, and errors are translated at the HTTP boundary. The rule reads the exception table of the bytecode, so `try`-with-resources and `finally` count as well; a hit on code with no visible `catch` comes from one of them.
 
-  A unique violation in a race (a duplicate username, a second pending block request, a repeated card-number hash) therefore reaches the HTTP boundary as a database error, which translates it by constraint name (§4, §6).
+  A unique violation in a race (a duplicate username, a second pending block request, a repeated card-number hash, a reused idempotency key) therefore reaches the HTTP boundary as a database error, which translates it by constraint name (§4, §6).
 
 | Category | When | Errors |
 |---|---|---|
-| **Invalid** | The input is wrong whatever the state | `Money`, `CardNumber`, `Username` out of rule; an expiry date in the past; `SameCardTransfer` |
-| **Not found** | The object does not exist, is closed, **or belongs to someone else** | `CardNotFound`, `UserNotFound`, `BlockRequestNotFound` |
-| **Conflict** | The action is impossible in the current state | `CardNotActive`, `CardNotBlocked`, `InsufficientFunds`, `BalanceLimitExceeded`, `CardHasBalance`, `CardholderNotActive`, `CardholderNotCustomer`, `UserHoldsCards`, `DuplicateUsername`, `InvalidUserStatusTransition`, `LastActiveAdmin`, `SelfModification`, `PendingBlockRequestExists`, `BlockRequestAlreadyDecided` |
+| **Invalid** | The input is wrong whatever the state | `Money`, `CardNumber`, `Username` out of rule; an expiry date in the past; `SameCardTransfer`; `NonPositiveTransferAmount` |
+| **Not found** | The object does not exist, is closed, **or belongs to someone else** | `CardNotFound`, `UserNotFound`, `TransferNotFound`, `BlockRequestNotFound` |
+| **Conflict** | The action is impossible in the current state | `CardNotActive`, `CardNotBlocked`, `InsufficientFunds`, `BalanceLimitExceeded`, `CardHasBalance`, `CardholderNotActive`, `CardholderNotCustomer`, `UserHoldsCards`, `DuplicateUsername`, `InvalidUserStatusTransition`, `LastActiveAdmin`, `SelfModification`, `PendingBlockRequestExists`, `BlockRequestAlreadyDecided`, `IdempotencyKeyReused` |
 
 A concurrent change that meets a stale version (§2.3, §2.8) is also a conflict: the request lost a race and may be retried.
 
@@ -531,11 +542,13 @@ One Maven module, one deployable service. The code lives in the starter's packag
 | `service` | Application services | One class per area: users, cards, a cardholder's cards, transfers, block requests. Each public method is one use case and one transaction: it reads the clock, loads and locks through repositories, calls the domain and saves. Also the read models that need the business date (`CardView`) and the settings records the services need (`CardIssuingSettings`) | `entity`, `repository`, `util` |
 | `repository` | Persistence adapter | Spring Data repositories, their locking queries, and the converter that encrypts the card number, which needs a key | `entity`, `util` |
 | `controller` | HTTP adapter | REST controllers. A controller validates the request, turns its `UUID`s and amounts into typed identifiers and value objects, calls one service method and maps the result to a response | `service`, `dto`, `entity`, `security` |
-| `dto` | API contract | Request and response records with Bean Validation and OpenAPI annotations, and the MapStruct mappers between them and the domain | `entity`, `service` (for `CardView`) |
+| `dto` | API contract | Request and response records with Bean Validation and OpenAPI annotations, the constraint annotations that build a value object (`@ValidMoney`) with their validators, and the MapStruct mappers between the records and the domain | `entity`, `service` (for `CardView`) |
 | `security` | Security adapter | The filter chain and its URL rules, issuing and decoding tokens, loading the user's role and status on every request (#12), the password encoder, the current user that controllers receive, and the settings record of tokens (`TokenSettings`) | `entity`, `repository` |
 | `exception` | Error boundary | The `@RestControllerAdvice` that turns every error into problem+json (§4), the `ErrorController` that renders the container's `/error` in the same format, and the constraint translator (#52). The starter describes this package as the global handler and custom exceptions; this system's custom exceptions are domain errors and live with the model, so this package holds the handling | `entity`; the PostgreSQL driver in the translator only |
 | `util` | Technical helpers | Cryptography without business rules: the AES-GCM cipher and the keyed hash (HMAC-SHA256) of card numbers. Plain Java objects built from a key | No application package. Libraries: the JDK, `org.jspecify.annotations` |
 | `config` | Composition root | The configuration properties with their startup checks (#56); `@Bean` methods that build what the other packages need from them; beans of JDK and library types (`Clock`, `RandomGenerator`, the OpenAPI description); the bootstrap of the first admin (#10), which calls `UserService` so the domain's rules and one transaction apply | Every package |
+
+Names follow the role, and an acronym is written as a word (`Dto`, `Jwt`, `UserId`), as the Google Java Style Guide defines camel case. Classes in `dto` are named `<Action>Request` (`TransferRequest`), `<Resource>Response` (`CardResponse`, `PageResponse<T>`), `<Resource>Mapper`, or `Valid<Value>` with its `Valid<Value>Validator`; the package already says they transfer data, so no `Dto` suffix repeats it.
 
 The root package holds only the application class. No package depends on `config` or on `controller`: the composition root wires the others, and the HTTP adapter is the outermost layer.
 
@@ -585,20 +598,190 @@ ArchUnit checks every rule below on the production classes, in one test class in
 | Errors | No class in `entity` declares or throws a checked exception; every exception in `entity` extends `DomainException` | §2.7 |
 | State | A write-once field has exactly one writer; each `EventTime` is constructed only by its event method; fields in `entity` are written only by their own class; `version` has no writer | §2.5 |
 | Time | Outside `config`: no `now()` of `java.time`, no `Clock.systemUTC()`, `Clock.systemDefaultZone()` or `Clock.system(…)`, no `System.currentTimeMillis()`; a domain method takes at most one `Instant` | §2.6 |
-| Conventions | Classes annotated `@RestController` live in `controller` and end in `Controller`; `@Service` classes live in `service` and end in `Service`; Spring Data repositories live in `repository` and end in `Repository` | §3.1 |
+| Conventions | Classes annotated `@RestController` live in `controller` and end in `Controller`; `@Service` classes live in `service` and end in `Service`; Spring Data repositories live in `repository` and end in `Repository`; public classes in `dto` end in `Request`, `Response` or `Mapper`, or are a `@Valid…` constraint annotation with its `…Validator`; a class that MapStruct generates for a `…Mapper` interface (`…MapperImpl`) is exempt, since its `@Generated` annotation has source retention and is not in the bytecode | §3.1 |
 | Conventions | No field injection, no `System.out` or `System.err`, no `java.util.logging`, no `throw` of `Exception`, `RuntimeException` or `Throwable` themselves (ArchUnit's general coding rules) | Common practice |
 
 ## 4. HTTP API
 
-To be written. Fixed so far: a table that maps each unique constraint or index name (§6) to an error `code` and status, for example `uq_users_username` → 409 `user.duplicate_username`. One translator class at the HTTP boundary finds the name for a `DataIntegrityViolationException`: it walks the cause chain to the driver's `PSQLException` and reads `getServerErrorMessage().getConstraint()`, the `n` field of the PostgreSQL error protocol, which is structured and independent of the server's language. Hibernate's `ConstraintViolationException.getConstraintName()` is only the fallback: Hibernate 6.6 and 7.4 parse it out of the message text with the English template `constraint "…"`, so a server with `lc_messages` in Russian yields `null`, and a race on a username would answer 500 instead of 409. An unknown or missing name is a defect, answered 500 and logged.
+`docs/openapi.yaml` describes every request and response field by field (§8). This section holds the decisions that shape it.
+
+### 4.1 Conventions
+
+| Topic | Rule |
+|---|---|
+| Base path | `/api/v1`, with three areas: `/auth` is public, `/me` is the caller, whatever the role, `/admin` is the bank employee (role `ADMIN`). Within `/me`, the cardholder's resources (`/me/cards`, `/me/transfers`, `/me/block-requests`) need the role `USER`; `/me/password` needs only a valid token. Access is decided by the path (§5), so a new endpoint takes its rule from where it lives |
+| Media types | Requests and successful responses are `application/json`; errors are `application/problem+json` (RFC 9457) |
+| Names | JSON properties in camelCase; enumerations as the upper-case names of §2 (`ACTIVE`, `EXPIRED`); identifiers as UUID strings |
+| Money | A decimal string: `"1500.00"`. A request gives it in the pattern `Money.PATTERN`, `^\d{1,17}(\.\d{1,2})?$` (`"1500"`, `"1500.5"`), the 17 integer digits being what `NUMERIC(19,2)` holds; a JSON number is rejected, so an amount has exactly one form. A response always gives two fraction digits. The currency is RUB (§2.2). A string reaches every client exactly, with no binary floating point on the way |
+| Dates and times | An expiry date is `"2030-11"`; an instant is ISO 8601 in UTC with `Z` |
+| Absent values | `null`, never an omitted property: a pending block request has `"decidedAt": null` |
+| Unknown properties | Rejected with 400, so a misspelled `"ammount"` is an error, not a silently dropped field |
+| JSON settings | Every behavior of this table is set explicitly in the Jackson configuration, never left to a default: unknown properties fail, absent values are written as `null`, instants are written as ISO 8601 text, and a scalar is never coerced into another type (a number into a string field fails). Each has its own test |
+| Passwords | 8 to 72 bytes in UTF-8, checked at registration, at setting a password, at login and at changing one's own password, for both fields (`request.invalid`, field code `password.invalid`); 72 bytes are 72 Latin or 36 Cyrillic letters. BCrypt hashes only the first 72 bytes: Spring Security 7 refuses to hash a longer password, which would be a 500, and when checking one compares only its first 72 bytes, so a stored 72-byte password followed by anything would sign in. The first admin's `ADMIN_PASSWORD` is checked by the same rule at startup (§7) |
+| Validation | A rule of a value lives once, in its value object. A request field is checked by an annotation that builds the value (`@ValidMoney` calls `Money.parse`, `@ValidUsername` builds a `Username`), and the OpenAPI pattern reads the same constant (`@Schema(pattern = Money.PATTERN)`). Every broken field is reported at once, each with the code of its rule (§4.4) |
+| Repeated requests | Every `POST` that creates or moves money requires `Idempotency-Key`: issuing a card and executing a transfer. Every other `POST` is safe to repeat by itself: a second registration is `user.duplicate_username`, a second block request `block_request.pending_exists`, a repeated transition 409, a second close 404 |
+| Setting a value | `PUT` on the value's sub-resource, idempotent: setting the current role again changes nothing (#51) |
+| A lifecycle transition | `POST` to an action sub-path such as `/block`, strict: a transition invalid in the current state is 409 (#22) |
+| Closing a card | `DELETE`: the card no longer exists afterwards, so a second `DELETE` is 404 (#19) |
+| Success statuses | 200 for a read or an action that returns the resource; 201 with `Location` and the resource for a creation; 204 for closing a card and setting a password |
+| Created resources | Each has a `GET` by id, which its `Location` names |
+
+### 4.2 Endpoints
+
+All paths are under `/api/v1`.
+
+| Method and path | Does | Success | Requirements |
+|---|---|---|---|
+| `POST /auth/login` | Issues an access token for a username and a password | 200 | R4 |
+| `GET /me/cards` | The caller's open cards, filtered and paged (§4.3) | 200 | R9, R14 |
+| `GET /me/cards/{cardId}` | One of the caller's cards, with its balance | 200 | R9, R12 |
+| `POST /me/transfers` | Moves money between two of the caller's cards; requires the header `Idempotency-Key` | 201 | R11 |
+| `GET /me/transfers/{transferId}` | One of the caller's transfers | 200 | R11 |
+| `POST /me/cards/{cardId}/block-requests` | Submits a block request for one of the caller's cards | 201 | R10 |
+| `GET /me/block-requests/{requestId}` | One of the caller's block requests, with its decision | 200 | R10 |
+| `PUT /me/password` | Changes the caller's own password, given the current one; every token issued before stops working, the caller's included | 204 | R4 |
+| `POST /admin/users` | Registers a user | 201 | R7 |
+| `GET /admin/users` | Users, filtered and paged | 200 | R7, R14 |
+| `GET /admin/users/{userId}` | One user | 200 | R7 |
+| `PUT /admin/users/{userId}/role` | Sets the role | 200 | R7 |
+| `PUT /admin/users/{userId}/password` | Sets another user's password; the caller's own id is `user.self_modification` | 204 | R7 |
+| `POST /admin/users/{userId}/suspend` | Suspends the user | 200 | R7 |
+| `POST /admin/users/{userId}/reactivate` | Reactivates the user | 200 | R7 |
+| `POST /admin/cards` | Issues a card to a cardholder with an initial balance and an optional expiry date; requires the header `Idempotency-Key` | 201 | R6, R13 |
+| `GET /admin/cards` | Every open card, filtered and paged | 200 | R8, R13, R14 |
+| `GET /admin/cards/{cardId}` | One card | 200 | R8, R13 |
+| `POST /admin/cards/{cardId}/block` | Blocks the card and approves its pending block request (§2.3) | 200 | R6, R13 |
+| `POST /admin/cards/{cardId}/activate` | Activates the card | 200 | R6, R13 |
+| `DELETE /admin/cards/{cardId}` | Closes the card and cancels its pending block request | 204 | R6, R13 |
+| `GET /admin/block-requests` | Block requests, filtered and paged | 200 | R10, R14 |
+| `GET /admin/block-requests/{requestId}` | One block request | 200 | R10 |
+| `POST /admin/block-requests/{requestId}/approve` | Approves the request and blocks its card | 200 | R10 |
+| `POST /admin/block-requests/{requestId}/reject` | Rejects the request | 200 | R10 |
+
+Request bodies:
+
+| Request | Properties |
+|---|---|
+| Login | `username`, `password` |
+| Register a user | `username`, `password`, `role` |
+| Set a role | `role` |
+| Set a password | `password` |
+| Change one's own password | `currentPassword`, `newPassword` |
+| Issue a card | `cardholderId`, `initialBalance`, `expiryDate` (optional); header `Idempotency-Key` |
+| Transfer | `fromCardId`, `toCardId`, `amount`; header `Idempotency-Key` |
+
+Submitting a block request has no body: the path names the card.
+
+Resources:
+
+| Resource | Properties |
+|---|---|
+| Token | `accessToken`, `tokenType` (`"Bearer"`), `expiresIn` (seconds) |
+| Card | `id`, `cardholderId`, `maskedNumber`, `expiryDate`, `status`, `initialBalance`, `balance`, `issuedAt` |
+| User | `id`, `username`, `role`, `status`, `registeredAt` |
+| Transfer | `id`, `fromCardId`, `toCardId`, `amount`, `executedAt` |
+| Block request, in `/me` | `id`, `cardId`, `requestedAt`, `status`, `decidedAt` |
+| Block request, in `/admin` | `id`, `cardId`, `requestedBy`, `requestedAt`, `status`, `decidedBy`, `decidedAt` |
+
+A cardholder sees no employee's identifier: the requester is the cardholder, and the decider stays internal.
+
+- The balance is a property of the card, so every card response shows it, and `GET /me/cards/{cardId}` is how a cardholder views the balance of one card (R12).
+- `status` of a card is the derived `CardStatus` of §2.2, computed from the business date of the request (§3.3).
+- **Money is created or moved once per idempotency key.** `POST /admin/cards` and `POST /me/transfers` require `Idempotency-Key`, a UUID the client chooses per request and reuses only to repeat it; without the header the request is 400 (`request.invalid`, naming the header). A repeat with the same key and the same body answers as the first time, 201 with the stored card or transfer, and creates or moves no money; the same key with a different body is 409 (`request.idempotency_key_reused`). A client that lost the response repeats the request unchanged. The mechanism is in §2.3.
+
+### 4.3 Lists
+
+- **Paging:** `page` from 0, `size` from 1 to 100, default 20. A value out of range is 400, naming the parameter; it is never clamped silently.
+- **Sorting:** `sort=property,asc|desc`, repeatable, from the list's allowed properties only; any other property is 400. Every sort ends with `id`, so a page boundary is stable when sort keys tie.
+- **Response:** a record of its own, `{ "content": [...], "page": { "number", "size", "totalElements", "totalPages" } }`, so the JSON does not depend on the classes of Spring Data.
+
+| List | Filters | Sort by (default first) |
+|---|---|---|
+| `GET /me/cards` | `status`, `lastFour` (four digits) | `issuedAt` descending, `expiryDate`, `balance` |
+| `GET /admin/cards` | `cardholderId`, `status`, `lastFour` | `issuedAt` descending, `expiryDate`, `balance` |
+| `GET /admin/users` | `role`, `status`, `username` (prefix, normalized as `Username`) | `username` ascending, `registeredAt` |
+| `GET /admin/block-requests` | `status`, `cardId` | `requestedAt` descending |
+
+The `username` filter escapes `\`, `%` and `_` and passes the escape character (`cb.like(path, pattern, '\\')`): `_` is allowed in a username and is a wildcard in `LIKE`, so `a_b` must not find `axb`; a test pins it.
+
+The `status` filter of cards uses the derived status: `EXPIRED` means the expiry date has passed on the request's business date, and `ACTIVE` and `BLOCKED` exclude expired cards; §6 gives the predicates.
+
+### 4.4 Errors
+
+Every error, from a controller, the filter chain or the container (§3.3), is one problem+json document:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "The card does not have enough money for this transfer",
+  "instance": "/api/v1/me/transfers",
+  "code": "card.insufficient_funds"
+}
+```
+
+- `code` is the contract: stable, machine-readable, listed below. `detail` is for people and may change. Neither carries a stack trace, SQL, a class name or a card number; a 500 carries a generic `detail`, and the log holds the cause (§7).
+- `type` is `about:blank`: the status and `code` identify the problem, so the service needs no problem pages to host.
+- A validation error has the code `request.invalid` and adds `errors`, one entry per broken field, parameter or header, each with the code of the broken rule: `"errors": [{ "field": "amount", "code": "money.invalid", "detail": "must be a decimal with at most two fraction digits" }]`. The table marks these codes "field".
+- The categories of §2.7 map to statuses: invalid → 400, not found → 404, conflict → 409.
+
+| Code | Status | When |
+|---|---|---|
+| `request.malformed` | 400 | The body is not JSON, a value has the wrong type (a JSON number for an amount included), or a property is unknown; each case has its own test |
+| `request.invalid` | 400 | A field, a parameter or a header breaks its rule or is missing; `errors` names each one |
+| `request.not_found` | 404 | No endpoint has this path |
+| `request.method_not_allowed` | 405 | The path exists, the method does not |
+| `request.not_acceptable` | 406 | The client accepts no JSON |
+| `request.unsupported_media_type` | 415 | The body is not `application/json` |
+| `request.concurrent_modification` | 409 | Another request changed the same aggregate first (§2.8), or `uq_cards_idempotency_key` in a race of two issues with one key; the request may be retried, and a repeated issue then returns the stored card |
+| `auth.invalid_credentials` | 401 | Login with an unknown username, a wrong password or a suspended user: one answer for all three |
+| `auth.unauthenticated` | 401 | No token, an invalid or expired token, a token issued before the user's password was last set (#80), or the token's user is suspended (#12) |
+| `auth.forbidden` | 403 | The caller's role has no access to the path |
+| `auth.wrong_current_password` | 400 | `PUT /me/password` with a current password that does not match. The token is valid and one field is wrong, so the answer is not a 401, which would tell the client its session is lost |
+| `auth.too_many_attempts` | 429 | Too many failed logins for one username from one address or from one address in all, or too many attempts to change one's own password from one address (#81); `Retry-After` gives the seconds to wait |
+| `transfer.same_card` | 400 | `SameCardTransfer` |
+| `transfer.non_positive_amount` | 400 | `NonPositiveTransferAmount`: an amount of zero |
+| `card.expiry_date_in_past` | 400 | An expiry date before the current month at issue |
+| `money.invalid` | 400, field | An amount not in `Money.PATTERN`: negative, too large, with more than two fraction digits or in another notation |
+| `username.invalid` | 400, field | A username that breaks the rules of `Username` |
+| `identifier.invalid` | 400, field | The nil UUID as an identifier in the body or the path, or as `Idempotency-Key`; a string that is no UUID at all is `request.malformed` |
+| `password.invalid` | 400, field | A password outside 8 to 72 bytes in UTF-8 |
+| `field.required` | 400, field | A required field, parameter or header is missing or `null` |
+| `field.out_of_range` | 400, field | `page` or `size` out of range, or a `sort` property not allowed for the list |
+| `card.not_found` | 404 | `CardNotFound`: absent, closed, or another cardholder's (#24) |
+| `user.not_found` | 404 | `UserNotFound` |
+| `transfer.not_found` | 404 | `TransferNotFound`: absent or another cardholder's |
+| `block_request.not_found` | 404 | `BlockRequestNotFound`: absent or another cardholder's |
+| `card.not_active` | 409 | `CardNotActive` |
+| `card.not_blocked` | 409 | `CardNotBlocked` |
+| `card.insufficient_funds` | 409 | `InsufficientFunds` |
+| `card.balance_limit_exceeded` | 409 | `BalanceLimitExceeded` |
+| `card.has_balance` | 409 | `CardHasBalance` |
+| `card.number_conflict` | 409 | Two issues drew the same card number at once: `uq_cards_number_hash`; the request may be retried |
+| `user.cardholder_not_active` | 409 | `CardholderNotActive` |
+| `user.cardholder_not_customer` | 409 | `CardholderNotCustomer` |
+| `user.holds_cards` | 409 | `UserHoldsCards` |
+| `user.duplicate_username` | 409 | `DuplicateUsername`, or `uq_users_username` in a race |
+| `user.invalid_status_transition` | 409 | `InvalidUserStatusTransition` |
+| `user.last_active_admin` | 409 | `LastActiveAdmin` |
+| `user.self_modification` | 409 | `SelfModification` |
+| `block_request.pending_exists` | 409 | `PendingBlockRequestExists`, or `uq_card_block_requests_pending` in a race |
+| `block_request.already_decided` | 409 | `BlockRequestAlreadyDecided` |
+| `request.idempotency_key_reused` | 409 | `IdempotencyKeyReused`: the key was used for a different card issue or transfer; or `uq_transfers_idempotency_key` in a race |
+| `internal` | 500 | A defect: a broken time invariant (§2.7), an unknown constraint name, anything unexpected |
+
+**Unique violations.** One translator class in `exception` finds the constraint or index name for a `DataIntegrityViolationException`: it walks the cause chain to the driver's `PSQLException` and reads `getServerErrorMessage().getConstraint()`, the `n` field of the PostgreSQL error protocol, which is structured and independent of the server's language. Hibernate's `ConstraintViolationException.getConstraintName()` is only the fallback: Hibernate 6.6 and 7.4 parse it out of the message text with the English template `constraint "…"`, so a server with `lc_messages` in Russian yields `null`, and a race on a username would answer 500 instead of 409. The five names in the table above are the whole mapping; an unknown or missing name is a defect, answered 500 and logged.
+
+**The table is checked.** Every code, field codes included, has an integration test that provokes it and expects its status and `code`, tagged R15. One test reads this table and compares it with the codes the code base defines, in both directions, as §12 does for requirements, so a new error cannot ship without a row here.
 
 ## 5. Security
 
-To be written. Open point: an admin sets the password at registration, so an admin knows every password and could sign in as anyone. To decide here: a user changes their own password by giving the current one; an admin reset stays a deliberate action, recorded as a known limitation; whether a "must change at first sign-in" flag earns its extra user state. Fixed so far: the service refuses development secrets outside the `dev` profile and checks the format of every key at startup (§7).
+To be written. Fixed so far: a user changes their own password with the current one (#79). A password an admin sets, at registration or by a reset, is known to that admin until the user changes it. Setting a password revokes every token issued before it (#80): the adapter, which reads the user on every request anyway (#12), refuses a token whose `iat` is earlier than `passwordChangedAt` truncated to the second, since `iat` holds whole seconds. A token issued within the same second, before the change, lives until it expires; that second is the remaining window. The decoder requires `iat` (`JwtClaimValidator` on `JwtClaimNames.IAT` with `Objects::nonNull`, added to the default validators, which check only `exp` and `nbf`), and a token without it is `auth.unauthenticated`. The service refuses development secrets outside the `dev` profile and checks the format of every key at startup (§7). Login authenticates through Spring Security's `DaoAuthenticationProvider`, which checks the password against a dummy hash for an unknown username, so the response time does not reveal which usernames exist. The user's status is checked after the password, in the provider's post-authentication checks: the default pre-authentication checks would answer a suspended user before checking the password, faster and without a valid password, and so reveal the suspension. Every failure is the one 401 of #71. Attempts are throttled in memory (#81). Login counts failures per normalized username and client address, and per client address across all usernames; the client address is the socket's remote address, since forwarded headers are not trusted. An IPv6 client address is keyed by its /64 prefix, since one client usually holds the whole prefix; an IPv4-mapped address counts as its IPv4 address, keyed in full. The three failures of #71 count alike, so the limit reveals nothing more than the 401 does, and the check runs before BCrypt. `PUT /me/password` counts every attempt per user and client address, since a success revokes the token anyway (#80), and a thief holding a token cannot use up the owner's attempts from another address. Five per username and address, or fifty per address, within fifteen minutes answer 429 `auth.too_many_attempts` with `Retry-After`; a successful login resets its pair's count. The throttle slows guessing, including one password tried against many usernames, without locking an account: no key is the username alone, so no one can lock a user out from another address. The throttle lives in `security` (`AttemptThrottle`), next to the login's authentication; its memory is bounded, its time comes from the shared `Clock`, and it serves one instance (§13).
 
 ## 6. Persistence
 
-To be written. Fixed so far: the names of unique constraints and indexes are part of the API contract, because §4 maps them to error codes. Fixed so far: `uq_users_username`, `uq_cards_number_hash`, `uq_card_block_requests_pending` (a partial unique index; PostgreSQL reports an index name in the constraint field of SQLSTATE `23505`, so it maps the same way).
+To be written. Fixed so far: the names of unique constraints and indexes are part of the API contract, because §4 maps them to error codes: `uq_users_username`, `uq_cards_number_hash`, `uq_cards_idempotency_key` on `idempotency_key`, `uq_transfers_idempotency_key` on `(cardholder_id, idempotency_key)`, `uq_card_block_requests_pending` (a partial unique index; PostgreSQL reports an index name in the constraint field of SQLSTATE `23505`, so it maps the same way).
 
 ## 7. Configuration and logging
 
@@ -607,6 +790,7 @@ To be written. Fixed so far: `docker compose up --build` works from a clean clon
 - The optional `.env` is an `env_file` entry with `required: false`, which needs Docker Compose 2.24 or later; the README states that version.
 - Compose sets `SPRING_PROFILES_ACTIVE=dev`. Outside the `dev` profile the service refuses to start when any secret still holds a `dev-only-…` value, so a deployment cannot run on the published keys.
 - Every secret is bound through `@ConfigurationProperties` with `@Validated` and checked for its format at startup, for example the encryption key as 32 bytes in base64url; a malformed key stops the start instead of failing on the first request.
+- `ADMIN_PASSWORD` is checked at startup by the password rule of §4.1, 8 to 72 bytes in UTF-8, so a bootstrap cannot fail on the first hash.
 - Tests generate their own keys and never use the values of `.env.example`, so the guard holds in tests as it does in a deployment.
 
 ## 8. API documentation
@@ -618,6 +802,8 @@ To be written.
 To be written. Fixed so far: the PostgreSQL driver `org.postgresql:postgresql` has `compile` scope, not `runtime`, because the constraint translator of §4 reads `PSQLException`.
 
 - The README's walkthrough is executable. Each of its steps is an `sh` block marked `<!-- walkthrough -->`; the smoke job extracts those blocks in order and runs them with `set -euo pipefail` against the composed stack. Every `curl` uses `--fail-with-body`, and a token or id passes from step to step through a shell variable filled by `jq`. CI therefore runs the very commands a reader runs, so the README cannot drift from the service.
+- The walkthrough issues two cards and makes one transfer between them, each request with its own fixed UUID as `Idempotency-Key`, and repeats the transfer unchanged to show the same transfer returned and the balance unchanged; it needs no tool beyond the prerequisites.
+- The walkthrough expects a fresh stack, and the README says so: "The walkthrough expects a fresh stack; `docker compose down -v` resets it." A second run on the same database stops where it registers its user, since that username already exists; CI starts a new stack every time.
 - The README lists its prerequisites: Docker with Compose 2.24 or later, curl 7.76 or later (the first with `--fail-with-body`) and `jq`.
 - The smoke job also runs the black-box smoke test (§12), which follows the same steps and asserts what the walkthrough only prints: the masked number, 401, 403, and "not found" for another user's card.
 - The smoke test carries the tag `smoke`, and the ordinary build excludes that tag (`excludedGroups`), so `./mvnw verify` needs no running stack. `make smoke` starts the composed stack, runs the walkthrough and then the tests tagged `smoke`; the smoke job runs the same target.
@@ -659,6 +845,8 @@ No table of requirements and tests is kept by hand.
 To be completed. Recorded so far:
 
 - **Typed identifiers do not map on Hibernate 7** (neither mapping (a) nor (b) of §2.8 passes the first integration test of phase 2): entities store plain `UUID`, and their accessors and domain method signatures convert at the entity boundary, so services keep the typed identifiers. The repositories become `JpaRepository<Card, UUID>`, since the identifier parameter must equal the entity's identifier type; typed identifiers survive there only in default methods that unwrap them. The mix-up protection of `requestBlock(…)` and `FundsTransfer.execute(…)` stays, because it lives in the signatures.
+- **More than one instance:** the throttle of #81 moves to a gateway or a shared store.
+- **Many users behind one NAT:** they share the per-address budget of #81; a deployment that serves such networks raises it or moves the throttle to a gateway.
 - **A third user state appears**, such as locking after failed logins: `UserStatus` gains a value; nothing else changes.
 
 ## 14. Approaches
@@ -748,3 +936,21 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 61 | Composition | `config` is the composition root and nothing depends on it; only `config` reads properties (`@Value`, `@ConfigurationProperties`) and passes consumers their own settings records or ready objects such as the cipher and the `JwtEncoder`; `util` is plain Java; the card-number converter is a Spring bean in `repository`; the first admin is created through `UserService` | Every property and its check live in one place, keys never travel as strings, and the domain and services never hold a secret |
 | 62 | Plain Java source | Records for value objects and DTOs; aggregates written by hand; annotation processors only add new files and never change an existing class, and the build's banned-dependency list keeps it so (§9) | Aggregates expose only intention-revealing methods, and every line of a class is visible to ArchUnit, JaCoCo, Error Prone and a reviewer |
 | 63 | Errors outside Spring MVC | The entry point, the access-denied handler and the firewall's rejected-request handler delegate to Spring MVC's `HandlerExceptionResolver`; the filter chain permits the `ERROR` dispatch, and an `ErrorController` in `exception` renders `/error` as problem+json | 401, 403, a rejected request and a fault in a filter reach the client in the same problem+json as every other error and with their real status, and `security` does not depend on `exception` |
+| 64 | URL scheme | `/api/v1`, with `/auth` public, `/me` the caller whatever the role, its cardholder resources needing `USER`, and `/admin` the bank employee; access is decided by the path | Roles have no hierarchy (#44), so each role's resources have their own area, the caller's own account is one place for both roles, and a new endpoint takes its access rule from where it lives |
+| 65 | HTTP methods | A value that is set is a `PUT` and idempotent; a lifecycle transition is a `POST` to an action sub-path and strict; closing a card is a `DELETE` | The methods carry the domain's distinction between setters and transitions (#22, #51) |
+| 66 | Error format | problem+json (RFC 9457) with `type` `about:blank` and a stable `code`; validation errors list every field with the code of its rule; one checked table of codes | Clients branch on a code that never changes; a test keeps the table and the code base in step |
+| 67 | JSON values | Money as a decimal string; expiry as `YYYY-MM`; instants in UTC; absent values as `null`; unknown properties rejected | Amounts stay exact in every client, and a typo in a request is an error |
+| 68 | Lists | `page`, `size` up to 100 and allow-listed `sort` with `id` as the last key; out-of-range values are 400; `LIKE` patterns escape their wildcards; a page record of its own | Pages are bounded and stable, and the JSON does not depend on Spring Data's classes |
+| 69 | Created resources | 201 with `Location` and the resource; each has a `GET` by id | A client can find what it created, including a transfer as a receipt |
+| 70 | Balance | A property of every card response; `GET /me/cards/{cardId}` shows one card's balance | The balance belongs to the card (§2.9), so it needs no endpoint of its own |
+| 71 | Login errors | One 401, `auth.invalid_credentials`, for an unknown user, a wrong password and a suspended user; an unknown user is checked against a dummy hash, and the status only after the password (§5) | Neither the answer nor its timing reveals which usernames exist or which accounts are suspended |
+| 72 | Transfer receipts | *Changed* §2.7: `TransferNotFound` joins the not-found errors, for `GET /me/transfers/{transferId}` | A transfer is looked up by id (#69), and another cardholder's transfer must answer as absent, like a card (#24) |
+| 73 | Passwords | 8 to 72 bytes in UTF-8, at registration, password change, login and for `ADMIN_PASSWORD` | BCrypt reads only 72 bytes: a longer password cannot be hashed (a 500) and would match on its first 72 bytes at login |
+| 74 | Zero amount | *Changed* §2.3, §2.7: `NonPositiveTransferAmount`, invalid, is the error of `Transfer.requirePositive`, `requireDebitable` and `requireCreditable` for an amount that is not positive | Zero is a valid `Money`, since a balance may be zero, so a transfer of zero needs its own error and code |
+| 75 | Idempotent money requests | *Changed* §2.1, §2.2, §2.3, §2.5, §2.7: issuing a card and executing a transfer require `Idempotency-Key`; `Card` and `Transfer` store the key, a card's key unique among all cards and a transfer's unique per cardholder, and `Card` stores its `initialBalance`; a repeat of the same request returns the stored card or transfer, a different request under the same key is `IdempotencyKeyReused`; a transfer looks the key up before and after locking its cards | These two requests create or move money, and every other `POST` is safe to repeat by itself; the created aggregate is the stored result, the initial balance a card keeps tells a repeat from a different issue, and a card's key is global because the admin who sends it is not the cardholder |
+| 76 | JSON settings | Every JSON behavior of §4.1 is configured explicitly and has its own test | The defaults of Spring Boot and Jackson 3 differ, and the API's contract must not depend on either |
+| 77 | One rule per value | *Changed* §2.2: `Money.parse(String)` and `Money.PATTERN`; request fields are validated by annotations that build the value object, and each field error carries the rule's code | A rule checked twice drifts and makes one of its codes unreachable; this way every code can be provoked and tested |
+| 78 | Names | *Changed* §3.1, §3.4: an acronym is written as a word (`Dto`, `Jwt`); classes in `dto` are `<Action>Request`, `<Resource>Response`, `<Resource>Mapper` or a `Valid<Value>` constraint with its validator, checked by ArchUnit with MapStruct's generated `…MapperImpl` exempt | The Google Java Style Guide's camel case, as Spring writes `JwtDecoder`; a name by role says where a class goes, and the package already says it carries data |
+| 79 | Own password | *Changed* §2.3: every user, admin or cardholder, changes their own password with `PUT /me/password`, giving the current one; a wrong current password is 400 `auth.wrong_current_password`; the admin's endpoint refuses the caller's own id (`user.self_modification`); `/me` is the caller whatever the role, and its cardholder resources need `USER` | The user takes the password out of the admin's knowledge; a stolen token alone cannot replace any password, an admin's included; the token stays valid, so a 401 would mislead the client |
+| 80 | Token revocation | *Changed* §2.2, §2.3, §2.5: `User.passwordChangedAt`, a `PasswordChangedAt` event time set by `register` and `changePassword(passwordHash, now)`; the security adapter refuses a token issued before it, compared at whole seconds | A password changed after a suspected theft also ends the stolen token, at the cost of one comparison on a user the adapter reads anyway (#12); an admin's reset works the same way |
+| 81 | Attempt throttling | In memory, with no new dependency: login failures per username and client address and per client address, own-password attempts per user and client address; five per pair and fifty per address in fifteen minutes answer 429 `auth.too_many_attempts` with `Retry-After` | A password cannot be guessed at the speed of the server, one password cannot be sprayed across many usernames, no one can lock a victim out or use up an owner's attempts, and the limit reveals no more than the 401 of #71 |
