@@ -14,7 +14,7 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 | 6. Persistence | **written, reviewed** |
 | 7. Configuration and logging | **written, reviewed** |
 | 8. API documentation | **written, reviewed** |
-| 9. Build, run, CI | started |
+| 9. Build, run, CI | written |
 | 10. Testing strategy | started |
 | 11. Delivery phases | to be written |
 | 12. Requirements traceability | started |
@@ -131,7 +131,7 @@ Where the assignment leaves a choice, the design reads it so:
 |---|---|
 | Fit to the requirements | Tests tagged with requirement numbers, and a test that fails when a requirement has neither a tagged test nor named evidence elsewhere (§12) |
 | Clean architecture | ArchUnit rules in the build (§3, §10) |
-| Security | §5; CodeQL on GitHub and an image scan in CI (§9) |
+| Security | §5; CodeQL on GitHub, FindSecBugs in the build and an image scan in CI (§9) |
 | Error handling | One problem+json format for every error, tested per error (§4) |
 | Test coverage | JaCoCo thresholds in the build (§10) |
 | OOP and levels of abstraction | The domain model (§2), unit-tested on real objects |
@@ -870,7 +870,7 @@ The OWASP API Security Top 10 (2023), mapped to this design:
 | API5 Broken function level authorization | Roles by path, denied by default, checked by one test over every endpoint (§5.3) |
 | API6 Unrestricted access to sensitive business flows | Money is created or moved once per idempotency key (#75) |
 | API7 Server-side request forgery | The service makes no outbound request |
-| API8 Security misconfiguration | Explicit headers, development secrets refused outside `dev`, only health exposed, CodeQL and an image scan in CI (§5.5, §5.7, §9) |
+| API8 Security misconfiguration | Explicit headers, development secrets refused outside `dev`, only health exposed, CodeQL, FindSecBugs and an image scan in CI (§5.5, §5.7, §9) |
 | API9 Improper inventory management | One versioned API, described by `docs/openapi.yaml` (§8) |
 | API10 Unsafe consumption of APIs | The service consumes no other API |
 
@@ -1018,7 +1018,7 @@ The hash is a lookup structure for one question, "is this number taken", not a p
 
 Settings with defaults in `application.yml`, each overridable the same way: `bank.token.ttl` (30 minutes, #25), `bank.time-zone` (`Europe/Moscow`, §2.6), `bank.card.max-number-attempts`, `bank.password.bcrypt-cost` (12, #86), and the throttle's limits and window (#81).
 
-- **Development secrets.** `docker compose up --build` works from a clean clone without any setup step, because Compose reads the committed `.env.example`, which holds a development-only value for every secret of the table; an optional `.env` overrides them. The optional `.env` is an `env_file` entry with `required: false`, which needs Docker Compose 2.24 or later; the README states that version. The values look like what they are (`dev-only-…`), and the secret scanner allows `.env.example` by an explicit, narrow entry rather than by a general exclusion.
+- **Development secrets.** `docker compose up --build` works from a clean clone without any setup step, because Compose reads the committed `.env.example`, which holds a development-only value for every secret of the table except the database password; that one is the default of a variable in `docker-compose.yml`, shared by PostgreSQL and the service (§9.3). An optional `.env` overrides them all. The optional `.env` is an `env_file` entry with `required: false`, which needs Docker Compose 2.24 or later; the README states that version. The values look like what they are (`dev-only-…`), and the secret scanner allows `dev-only-…` values in `.env.example` and `docker-compose.yml` by explicit, narrow entries rather than by a general exclusion.
 - **The guard.** Outside the `dev` profile a check in `config` refuses to start when any secret of the table still holds a `dev-only-…` value, so a deployment cannot run on the published keys (#56).
 - **Secrets in memory** are bound as a type that hides its value (§5.5).
 - **Database sessions.** `lock_timeout` and `idle_in_transaction_session_timeout` (§6.4) are passed to the driver through `spring.datasource.hikari.data-source-properties.options`, not through the URL, so a deployment that sets its own `SPRING_DATASOURCE_URL` keeps them.
@@ -1095,15 +1095,133 @@ The assignment asks for Swagger UI and an OpenAPI specification in `docs/openapi
 
 ## 9. Build, run, CI
 
-To be written. Fixed so far: the PostgreSQL driver `org.postgresql:postgresql` has `compile` scope, not `runtime`, because the constraint translator of §4 reads `PSQLException`.
+### 9.1 Build
+
+One Maven module, built with the Maven Wrapper (`./mvnw`, which pins the Maven version), so a reviewer needs only a JDK 21, or only Docker (§9.2).
+
+- **Parent and platform.** `spring-boot-starter-parent` 4.1.x manages the versions of Spring, Hibernate, Jackson, Liquibase, Testcontainers and JUnit; `java.version` is 21, so the compiler runs with `--release 21`. A version that the parent does not manage is a property in `pom.xml`, never a literal inside a dependency.
+- **Dependencies.** The Spring Boot starters for web MVC, validation, security with the OAuth2 resource server, data JPA, Liquibase and actuator; springdoc-openapi for web MVC (§8); MapStruct; JSpecify; the PostgreSQL driver in `compile` scope, because the constraint translator of §4.4 reads `PSQLException`. For tests: the Spring Boot test starters with Spring Security's test support, Testcontainers for PostgreSQL, ArchUnit's core artifact `com.tngtech.archunit:archunit`, and `junit-platform-launcher` for the traceability test (§12). The ArchUnit rules run from plain JUnit Jupiter tests (`new ClassFileImporter().importPackages(…)`, then `rule.check(classes)`), since the `archunit-junit5` engine is built for JUnit Platform 1.x and Spring Boot 4.1 brings JUnit 6.
+- **Annotation processors**, declared in the compiler plugin's `annotationProcessorPaths`: MapStruct and `spring-boot-configuration-processor`. Both only add new files (#62). Error Prone and NullAway sit on the same `annotationProcessorPaths` as javac plugins, not processors: they add no file (#62); the compiler runs with `-XDcompilePolicy=simple` and `--should-stop=ifError=FLOW`, as Error Prone requires.
+- **Compiler checks.** Error Prone runs as a compiler plugin with NullAway in JSpecify mode on the packages marked `@NullMarked`, so a possible `null` dereference fails the compilation; `.mvn/jvm.config` holds the `--add-exports` and `--add-opens` flags Error Prone needs on JDK 21. javac warnings fail the build too (`-Xlint:all,-processing -Werror`). On JDK 21 that includes `this-escape`, which warns when a constructor of a class that is not `final`, such as every JPA entity, calls a method a subclass could override; so a constructor calls only private, final or static methods, and `-Xlint:all` stays whole.
+- **Formatting.** Spotless with google-java-format checks every Java file in `verify`; `make fmt` applies it.
+- **Security analysis.** SpotBugs with the FindSecBugs plugin runs in `verify`, limited to the `SECURITY` category, so it reports injection, weak cryptography and similar defects without the style findings that the other checks already cover; a finding fails the build. It runs at a fixed level, `effort` `Max` and `threshold` `Medium`, and `spotbugs-exclude.xml` names each suppressed pattern with its reason, so a suppression is reviewed like code. From the start it suppresses `SPRING_ENDPOINT`, a hint to an auditor that marks every controller method as an entry point, and `CRLF_INJECTION_LOGS`: the values logged are ids, addresses, codes and the request path, and `StrictHttpFirewall` rejects a path with an encoded line break (`%0a`, `%0d`) before anything logs it, so no logged value can split a line, in the `dev` profile's plain text as in the JSON of every other.
+- **Tests.** Surefire runs the unit tests, `*Test`; Failsafe runs the integration tests, `*IT`, against PostgreSQL in Testcontainers; both exclude the tag `smoke` (§9.4). JaCoCo merges the coverage of both and enforces the thresholds of §10.
+- **The jar.** `spring-boot-maven-plugin` repackages the application; `project.build.outputTimestamp` is set, so the same commit gives the same jar.
+
+**Maven Enforcer**, in `validate`, so a wrong environment fails before anything compiles:
+
+| Rule | Holds |
+|---|---|
+| `requireJavaVersion` | JDK 21 or later (R23) |
+| `requireMavenVersion` | The wrapper's Maven or later |
+| `requirePluginVersions` | Every plugin has a version, so the build does not change with Maven's defaults |
+| `requireReleaseDeps` | No snapshot dependency |
+| `banDuplicatePomDependencyVersions` | A dependency is declared once |
+| `dependencyConvergence` | One version of every library on the classpath; if the transitive dependencies that the parent does not manage make it noisy, `requireUpperBoundDeps` takes its place |
+| `bannedDependencies` | No `org.projectlombok:lombok`, so annotation processors only add files (#62); no `junit:junit` and no `org.junit.vintage`, so every test is JUnit Jupiter. `commons-logging` is not banned: Spring Framework 7 depends on it directly |
+
+### 9.2 Container image
+
+The `Dockerfile` builds the service in two stages:
+
+1. **Build**, on `eclipse-temurin:21-jdk-alpine`: copies the wrapper and `pom.xml` first and resolves dependencies, then the sources, and runs `./mvnw -B package -Dmaven.test.skip=true`, with a BuildKit cache mount on `~/.m2`, so a change of code does not download the dependencies again. The tests run in CI, not in the image build, and are not even compiled there. The jar is extracted into its layers (`java -Djarmode=tools -jar app.jar extract --layers --launcher`), so a rebuild after a code change replaces only the application layer.
+2. **Run**, on `eclipse-temurin:21-jre-alpine`: the layers, `TZ=UTC` (§7.1), the user `65532:65532`, never root, and an exec-form `ENTRYPOINT` on Spring Boot's launcher, so `SIGTERM` reaches the JVM (§7.4). The JVM sizes its heap from the container's memory limit (`-XX:MaxRAMPercentage=75`).
+
+- Both base images are pinned by digest next to their tag, so a build is repeatable and an update is a visible change (§9.6).
+- `.dockerignore` is a list of what is allowed: `*`, then `!mvnw`, `!.mvn/`, `!pom.xml` and `!src/main/`. Only what it names enters the build context, so a new local file, a `.env`, a key or an IDE folder never reaches an image layer.
+- The image carries OCI labels for its source repository and revision.
+
+### 9.3 Compose
+
+`docker-compose.yml`, the starter's file (R21), runs the development stack:
+
+| Service | Definition |
+|---|---|
+| `postgres` | `postgres:18-alpine`, pinned by digest: the newest PostgreSQL major with a year of minor releases. It receives only `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`, through its own `environment`, never the service's secrets. A named volume holds the data; health is `pg_isready` |
+| `app` | Built from the `Dockerfile`; starts after `postgres` is healthy (`depends_on` with `condition: service_healthy`); health is `wget -q -O- http://localhost:8080/actuator/health`, BusyBox `wget` being in the Alpine image; `stop_grace_period: 30s` (§7.4) |
+
+- **Environment.** The service reads `.env.example` and then the optional `.env` (`required: false`, §7.1), with `SPRING_DATASOURCE_URL` pointing at `postgres`. The database password is defined once, as a YAML anchor that both services use:
+
+  ```yaml
+  x-db-password: &db-password ${POSTGRES_PASSWORD:-dev-only-database-password}
+  services:
+    postgres:
+      environment:
+        POSTGRES_PASSWORD: *db-password
+    app:
+      environment:
+        SPRING_DATASOURCE_PASSWORD: *db-password
+  ```
+
+  A clean clone gets the default; Compose reads `.env` for interpolation by itself, so a `POSTGRES_PASSWORD` set there changes both services at once. PostgreSQL thus sees no secret of the service, and the two passwords cannot differ.
+- **Health checks** of both services run every 5 seconds with a 3-second timeout, 30 retries and a 60-second start period, so `--wait` returns a few seconds after the stack is ready and a slow start in CI is not marked unhealthy.
+- **Ports** are published on `127.0.0.1` only, 8080 for the service and 5432 for PostgreSQL, so a development stack is not reachable from the network and an IDE can still run the service against the composed database.
+- **Hardening.** The service's container runs with `read_only: true`, a `tmpfs` on `/tmp`, `cap_drop: [ALL]` and `security_opt: [no-new-privileges:true]`.
+- **One image version.** The integration tests take their PostgreSQL image from `docker-compose.yml`: a test support class reads the `postgres` service's image with SnakeYAML, which Spring Boot already brings, and hands it to Testcontainers. The image is written in one place, so a Dependabot update of its digest is tested on that very image at once.
+- `docker compose up --build --wait` returns once both services are healthy, which the README, the smoke job and `make run` use.
+
+### 9.4 Commands
+
+The `Makefile` names every command a contributor or CI runs, so both run the same thing:
+
+| Target | Runs |
+|---|---|
+| `make verify` | `./mvnw verify`: formatting, compilation with Error Prone and NullAway, unit and integration tests, ArchUnit, coverage thresholds |
+| `make fmt` | Spotless apply |
+| `make run` | `docker compose up --build --wait` |
+| `make down` | `docker compose down -v`, which also deletes the database volume |
+| `make smoke` | Starts the stack, runs the README's walkthrough, then the tests tagged `smoke` against it, and checks the exit code of a graceful stop |
+| `make requirement R=<n>` | The tests of one requirement (§12) |
+| `make openapi` | Regenerates `docs/openapi.yaml` (§8.3) |
+
+The README gives the raw command next to each target it mentions, so a reader without `make` loses nothing.
+
+### 9.5 README and repository files
 
 - The README's walkthrough is executable. Each of its steps is an `sh` block marked `<!-- walkthrough -->`; the smoke job extracts those blocks in order and runs them with `set -euo pipefail` against the composed stack. Every `curl` uses `--fail-with-body`, and a token or id passes from step to step through a shell variable filled by `jq`. CI therefore runs the very commands a reader runs, so the README cannot drift from the service.
 - The walkthrough issues two cards and makes one transfer between them, each request with its own fixed UUID as `Idempotency-Key`, and repeats the transfer unchanged to show the same transfer returned and the balance unchanged; it needs no tool beyond the prerequisites.
 - The walkthrough expects a fresh stack, and the README says so: "The walkthrough expects a fresh stack; `docker compose down -v` resets it." A second run on the same database stops where it registers its user, since that username already exists; CI starts a new stack every time.
-- `.gitattributes` holds `* text=auto eol=lf` and `*.cmd text eol=crlf`: every text file is checked out with LF on every system, so `mvnw` runs inside the Docker build and `docs/openapi.yaml` compares equal (§8.3) after a clone on Windows, and only `mvnw.cmd` keeps the CRLF that Windows needs.
 - The README lists its prerequisites: Docker with Compose 2.24 or later, curl 7.76 or later (the first with `--fail-with-body`) and `jq`.
 - The smoke job also runs the black-box smoke test (§12), which follows the same steps and asserts what the walkthrough only prints: the masked number, 401, 403, and "not found" for another user's card.
 - The smoke test carries the tag `smoke`, and the ordinary build excludes that tag (`excludedGroups`), so `./mvnw verify` needs no running stack. `make smoke` starts the composed stack, runs the walkthrough and then the tests tagged `smoke`; the smoke job runs the same target.
+- `.gitattributes` holds `* text=auto eol=lf` and `*.cmd text eol=crlf`: every text file is checked out with LF on every system, so `mvnw` runs inside the Docker build and `docs/openapi.yaml` compares equal (§8.3) after a clone on Windows, and only `mvnw.cmd` keeps the CRLF that Windows needs.
+
+### 9.6 CI and quality gates
+
+**One workflow**, `.github/workflows/ci.yml`, runs on every push to `main` and on every pull request:
+
+- `permissions: contents: read` for the whole workflow; no job writes to the repository.
+- `concurrency` per branch, cancelling a superseded run everywhere except on `main`, so every commit of `main` is checked.
+- Every action is pinned to a full commit SHA with its version in a comment, so a moved tag cannot change what runs; Dependabot updates the pins.
+- Every job runs on `ubuntu-26.04`, has `timeout-minutes`, and checks out with `persist-credentials: false`.
+- `lint` and `test` set up the JDK with `actions/setup-java` and `cache: maven`, so a run downloads only what changed; `smoke` relies on the BuildKit cache of the image build.
+
+| Job | Runs |
+|---|---|
+| `lint` | `./mvnw -B -ntp spotless:check enforcer:enforce` and a compilation with Error Prone and NullAway; hadolint on the `Dockerfile`; actionlint and zizmor on the workflow; gitleaks over the whole history (`fetch-depth: 0`) |
+| `test` | `./mvnw -B -ntp verify`: unit and integration tests on Testcontainers, ArchUnit, Liquibase's `updateTestingRollback`, the specification comparison, the traceability test, SpotBugs with FindSecBugs and the JaCoCo thresholds. Test reports are uploaded when the job fails |
+| `smoke` | `make smoke`: the composed stack, the README's walkthrough, the tests tagged `smoke`, and a stop that must end with exit code 143 (§7.4). Trivy scans the built image and fails on a `HIGH` or `CRITICAL` vulnerability that has a fix (`--ignore-unfixed`), since one without a fix cannot be cured by the build. On failure the job prints the logs of both containers; it always ends with `docker compose down -v` |
+| `dependency-review` | On pull requests only: `actions/dependency-review-action` with `fail-on-severity: high`, the threshold of the image scan, so a pull request that brings a dependency with a known `HIGH` or `CRITICAL` vulnerability does not pass; it needs no more than `contents: read`
+
+**Repository settings**, outside the YAML:
+
+- A ruleset on `main`: changes arrive through a pull request; `lint`, `test`, `smoke` and `dependency-review` must pass; no force push and no deletion; merge commits only, so each phase's history stays readable (§11).
+- CodeQL in its default setup, which GitHub runs and updates; a CodeQL workflow of our own is therefore not added, since the two cannot run side by side.
+- Secret scanning with push protection, and Dependabot alerts.
+- Automatic dependency submission, so the dependency graph, and with it Dependabot alerts and the dependency review, covers the transitive Maven dependencies, not only those `pom.xml` declares.
+
+**Dependabot**, `.github/dependabot.yml`, weekly:
+
+- Ecosystems: `maven`, `docker` (the `Dockerfile`), `docker-compose`, `github-actions` and `pre-commit`.
+- Minor and patch updates of one ecosystem come as one grouped pull request; a major update comes alone. Every commit message starts with `chore(deps)`, as Conventional Commits require.
+- Major versions of `postgres` are ignored: a new major is a decision of §9.3 with a migration of the data, not an update.
+
+**pre-commit**, `.pre-commit-config.yaml`, runs locally what CI would refuse:
+
+- the basic checks: trailing whitespace, end of file, YAML syntax, merge-conflict markers, private keys, no commit to `main`;
+- gitleaks and hadolint;
+- `conventional-pre-commit` on the `commit-msg` stage, so a message follows Conventional Commits before it exists;
+- `./mvnw spotless:check`.
 
 ## 10. Testing strategy
 
@@ -1132,7 +1250,7 @@ Requirements proved outside tests:
 | Requirement | Evidence |
 |---|---|
 | R20 | CI runs the README's walkthrough against the composed stack (§9) |
-| R23 | `pom.xml` (the Spring Boot parent, the Spring Data JPA starter, `release` 21 and the Enforcer's `requireJavaVersion`), the `Dockerfile` and the Compose file (§9) |
+| R23 | `pom.xml` (the Spring Boot parent, the Spring Data JPA starter, `release` 21 and the Enforcer's `requireJavaVersion`), the `Dockerfile` and the Compose file (§9.1–§9.3) |
 | R25 | The repository is public on GitHub |
 
 No table of requirements and tests is kept by hand.
@@ -1163,7 +1281,7 @@ What the assignment fixes, and what is chosen within it. Rows still marked "§n"
 | PostgreSQL or MySQL | PostgreSQL | #53 |
 | Liquibase, migrations in `src/main/resources/db/migration` | YAML changelogs in that directory, as the starter's README asks | §6 |
 | Swagger UI and OpenAPI in `docs/openapi.yaml` | Generated by springdoc from the code; the committed file is checked against what the service serves | #104 |
-| Docker Compose for development | §9 | §9 |
+| Docker Compose for development | The starter's `docker-compose.yml` runs PostgreSQL and the service, built from a two-stage `Dockerfile` | #110, #111 |
 | Unit tests of the key business logic | Domain rules unit-tested on real objects, without mocks | §2.3, §10 |
 | The starter's packages and directories | Kept, each package given a DDD role | #6, §3 |
 | Card number encrypted and masked | Generated with a Luhn check digit, encrypted at rest, shown only masked | #14, §5 |
@@ -1282,3 +1400,13 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 106 | Documented errors | One `Problem` schema; an `OperationCustomizer` adds the error responses by one rule; the `code` property lists the catalog of §4.4 as `x-extensible-enum`, and so does `UserStatus` | Every operation documents its errors without repeating them, the codes in the specification are the codes in the service, and a new code or user state breaks no generated client |
 | 107 | Swagger UI | Public and served in every profile, from the service's own origin | The assignment asks for it, the specification reveals nothing the API does not answer, and its requests need no CORS |
 | 108 | Line endings | `.gitattributes`: `* text=auto eol=lf`, `*.cmd text eol=crlf` | A clone on Windows builds and passes the specification test like any other, and `mvnw` runs in the Docker build |
+| 109 | Build | Maven Wrapper; the Spring Boot parent manages versions, other versions are properties; Error Prone with NullAway in JSpecify mode and `-Xlint:all -Werror`, constructors calling no overridable method; Spotless with google-java-format; SpotBugs with FindSecBugs on `SECURITY` at a fixed threshold, each suppression named with its reason; Surefire for `*Test`, Failsafe for `*IT`; ArchUnit's core artifact run from Jupiter tests; reproducible jar; Enforcer bans Lombok and JUnit 4, requires JDK 21 and one version per library | Defects that a compiler or an analyzer can find fail the build, and the build gives the same result on any machine |
+| 110 | Image | Two stages on Temurin 21 Alpine images pinned by digest; tests neither run nor compile in the image; layered jar; non-root user `65532`; exec-form `ENTRYPOINT`; `TZ=UTC`; `.dockerignore` as an allow-list | A small image that rebuilds only what changed, runs as no root, stops cleanly and holds only what it names |
+| 111 | Compose | The starter's `docker-compose.yml`; PostgreSQL 18 pinned by digest, the image the integration tests read from the file, given only its own variables; one database password for both services through a YAML anchor; explicit health-check timings and `--wait`; ports on `127.0.0.1`; a read-only service container without capabilities | The stack starts in order with one command, tests run on the database the stack runs, updated with it, each container holds only its own secrets, and nothing of it is reachable from the network |
+| 112 | Commands | A `Makefile` names every command, and CI runs its targets | A contributor and CI run the same commands, and the README shows the raw ones |
+| 113 | Security analysis | *Changed* §1.3, §5.8: SpotBugs with FindSecBugs, limited to the `SECURITY` category, runs in `verify` and joins the evidence for security | Source-level security defects fail the build, beside CodeQL on GitHub and the image scan |
+| 114 | Database password in Compose | *Changed* §7.1: the development database password is the default of `POSTGRES_PASSWORD` in `docker-compose.yml`, shared through a YAML anchor, not a value of `.env.example` | PostgreSQL receives none of the service's secrets, and the two sides of one password cannot differ |
+| 115 | CI | One workflow with read-only permissions, actions pinned by SHA, per-branch cancellation except on `main`; jobs `lint`, `test` and `smoke`, and `dependency-review` on pull requests; Maven cache; Trivy and the dependency review fail on `HIGH` and `CRITICAL` findings | Every gate a reviewer could ask for runs on every pull request with the least rights, and a moved tag cannot change it |
+| 116 | Repository settings | A ruleset on `main` requiring the four jobs and merge commits; CodeQL default setup; secret scanning with push protection; Dependabot alerts with automatic dependency submission | Nothing reaches `main` unchecked, and GitHub's own scanners watch the code, the history and every transitive dependency |
+| 117 | Dependency updates | Dependabot weekly for Maven, Docker, Compose, Actions and pre-commit; minor and patch grouped per ecosystem, majors alone, `chore(deps)`; PostgreSQL majors ignored | Updates arrive small and reviewable, in the commit convention of the repository, and a database major stays a decision |
+| 118 | pre-commit | The basic checks, gitleaks, hadolint, `conventional-pre-commit` and `spotless:check` | A contributor meets CI's refusals before the commit, not after the push |
