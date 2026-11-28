@@ -16,11 +16,11 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 | 8. API documentation | **written, reviewed** |
 | 9. Build, run, CI | **written, reviewed** |
 | 10. Testing strategy | **written, reviewed** |
-| 11. Delivery phases | written |
-| 12. Requirements traceability | started |
-| 13. Revisit triggers | started |
-| 14. Approaches | started |
-| 15. Decision log | started |
+| 11. Delivery phases | **written, reviewed** |
+| 12. Requirements traceability | **written, reviewed** |
+| 13. Revisit triggers | **written, reviewed** |
+| 14. Approaches | **written, reviewed** |
+| 15. Decision log | **written, reviewed** |
 
 ## 1. Goal and scope
 
@@ -1305,6 +1305,7 @@ The design is complete before any code; the code arrives in phases, each a verti
 - **One branch per phase**, named by its kind and content (`feature/cards`), cut from `main`.
 - **The plan comes first.** The phase's first commit is its plan, `docs/superpowers/plans/<phase>.md`: the tasks in order, each with the tests that prove it and the requirements it serves.
 - **Test first.** Each behavior starts with a failing test that carries its requirement's tag (§12); the production code follows.
+- **ArchUnit rules arrive with their classes.** An ArchUnit rule whose classes do not exist yet fails by default (`failOnEmptyShould`), so each rule of §3.4 arrives with the phase that brings the classes it checks; no rule is switched off with `allowEmptyShould` to pass early.
 - **Small commits** in Conventional Commits, each one building and passing on its own.
 - **The design stays true.** A decision that changes in a phase changes here in the same pull request, with a row in the decision log marked *Changed* for a reviewed section.
 - **What a phase adds to the API** reaches `docs/openapi.yaml` (`make openapi`, §8.3) and, where a reader would use it, the README's walkthrough (§9.5).
@@ -1343,26 +1344,27 @@ R25 holds from the first push: the repository is public (§12).
 | 5 | The lock timeout and the deadlock, once a transfer first locks rows | §6.4, §10.3 |
 | 6 | The races of close against a block request and of two pending block requests | §2.3, §10.2 |
 | 7 | The file test that no `README_*.md` is left | §12 |
+| 7 | Every rule of §3.4 is in the build, since a rule left out by its phase fails nothing | §3.4, §11.1 |
 
 ## 12. Requirements traceability
 
-To be written. Fixed so far:
+Every requirement of §1.1 has evidence: a test that carries its number, or a named piece of evidence outside tests. The build checks that the two together cover every delivered requirement, so fit to the assignment is a test result, not a claim.
 
 - A test that proves a requirement carries JUnit's `@Tag` with its number, for example `@Tag("R11")`. `make requirement R=R11` runs everything that proves R11; it stands for `./mvnw clean verify -Dgroups=R11 -Djacoco.skip=true`, because many requirements are proved by integration tests that only `verify` runs, and the coverage thresholds of §10 would fail on a subset of the tests.
 - `make requirement` fails when no test ran, and its message points to `make smoke`: a requirement proved only by the smoke test, such as R21, has no test in the ordinary build, and a mistyped number must not pass with zero tests either. After the run it sums `tests` minus `skipped` over `target/surefire-reports/*.xml` and `target/failsafe-reports/*.xml`; a zero sum fails it. The sum covers both plugins, because a requirement proved only by integration tests runs no unit test; `clean` keeps the reports of an earlier run out of it; and a disabled test proves nothing, so it does not count. `failsafe-summary.xml` has no `tests` attribute and adds nothing.
-- One test reads the numbers of §1.1 and the table of requirements proved outside tests below, both from this document, so the list lives in one place. The test reads which phases of §11.2 are delivered and requires evidence only for their requirements; a phase's pull request marks its row, so the check grows with the code and covers every requirement once phase 7 is merged. It finds the tests through the JUnit Platform launcher (`LauncherFactory.create().discover(…)` over `com.example.bankcards`) and reads `TestIdentifier.getTags()`, the tags `-Dgroups` filters on. The check and `make requirement` therefore see the same tags, including two tags on one element, which compile into the `@Tags` container, tags inherited from a class, and tags inside a composed annotation. The launcher API comes from `junit-platform-launcher` in `test` scope. The test fails when:
-  - a number has no tagged test and is not in the table below;
+- One test reads the numbers of §1.1 and the table of requirements proved outside tests below, both from this document, so the list lives in one place. The test reads which phases of §11.2 are delivered and requires evidence only for their requirements; a phase's pull request marks its row, so the check grows with the code and covers every requirement once phase 7 is merged. A requirement listed in several phases, such as R15 or R16, is required once the first of them is delivered; a requirement listed in no phase, R25, is required from the start. It finds the tests through the JUnit Platform launcher (`LauncherFactory.create().discover(…)` over `com.example.bankcards`) and reads `TestIdentifier.getTags()`, the tags `-Dgroups` filters on. The check and `make requirement` therefore see the same tags, including two tags on one element, which compile into the `@Tags` container, tags inherited from a class, and tags inside a composed annotation. The launcher API comes from `junit-platform-launcher` in `test` scope. The test fails when:
+  - a requirement of a delivered phase, or of no phase, has no tagged test and no row below;
   - a tag names a number that §1.1 does not have, such as a typo;
   - a row of the table below names a number that §1.1 does not have;
   - a number has both a tagged test and a row below, so the row goes once a test exists;
-  - it finds no requirement row at all, so a broken table cannot pass silently.
-- R21 and R24 are proved by tests: the smoke test, which runs against the composed stack, carries `R21` and `smoke` (§9); an ArchUnit rule that every package lies in the starter's set, and a file test that the tree holds no `README_*.md`, carry `R24`. The file test arrives in phase 7, when those files are deleted.
+  - it finds no requirement row or no phase row at all, so a broken table cannot pass silently or switch the check off.
+- R21 and R24 are proved by tests: the smoke test, which runs against the composed stack, carries `R21` and `smoke` (§9.4, §9.5); an ArchUnit rule that every package lies in the starter's set, and a file test that the tree holds no `README_*.md`, carry `R24`. The file test arrives in phase 7, when those files are deleted.
 
 Requirements proved outside tests:
 
 | Requirement | Evidence |
 |---|---|
-| R20 | CI runs the README's walkthrough against the composed stack (§9) |
+| R20 | CI runs the README's walkthrough against the composed stack (§9.5) |
 | R23 | `pom.xml` (the Spring Boot parent, the Spring Data JPA starter, `release` 21 and the Enforcer's `requireJavaVersion`), the `Dockerfile` and the Compose file (§9.1–§9.3) |
 | R25 | The repository is public on GitHub |
 
@@ -1370,9 +1372,11 @@ No table of requirements and tests is kept by hand.
 
 ## 13. Revisit triggers
 
-To be completed. Recorded so far:
+Conditions under which a decision is revisited, and what changes then. None of them holds for the assignment; each is written down so that the change, when it comes, is already understood.
 
 - **Typed identifiers do not map on Hibernate 7** (neither mapping (a) nor (b) of §2.8 passes the first integration test of phase 2): entities store plain `UUID`, and their accessors and domain method signatures convert at the entity boundary, so services keep the typed identifiers. The repositories become `JpaRepository<Card, UUID>`, since the identifier parameter must equal the entity's identifier type; typed identifiers survive there only in default methods that unwrap them. The mix-up protection of `requestBlock(…)` and `FundsTransfer.execute(…)` stays, because it lives in the signatures.
+- **PIT does not run on JUnit 6** (checked in phase 2, §10.4): mutation testing waits for a PIT JUnit plugin built for JUnit Platform 6, and `make mutation` is removed until then.
+- **PostgreSQL runs outside the composed stack:** its own log records an error with its `DETAIL`, which quotes row values (§7.2); the deployment sets `log_error_verbosity = terse` and keeps `log_parameter_max_length_on_error` at its default, 0.
 - **More than one instance:** the throttle of #81 moves to a gateway or a shared store.
 - **A key must be rotated:** the card encryption key gets a new version byte and the old key stays readable until a migration re-encrypts every row; a new token signing key ends every token at once, which costs one login per user within 30 minutes.
 - **A new card hash key:** it changes every hash, so one migration decrypts each number and writes its new hash, while the unique index guards the result.
@@ -1383,7 +1387,7 @@ To be completed. Recorded so far:
 
 ## 14. Approaches
 
-What the assignment fixes, and what is chosen within it. Rows still marked "§n" are settled in that section.
+What the assignment fixes, and what is chosen within it.
 
 | The assignment fixes | Chosen within it | Why |
 |---|---|---|
@@ -1392,16 +1396,21 @@ What the assignment fixes, and what is chosen within it. Rows still marked "§n"
 | Spring Security with JWT; roles `ADMIN` and `USER` | Spring Security OAuth2 Resource Server; roles without hierarchy, only a `USER` holds cards | #5, #44 |
 | Spring Data JPA | JPA annotations on the domain entities | #4, #7 |
 | PostgreSQL or MySQL | PostgreSQL | #53 |
-| Liquibase, migrations in `src/main/resources/db/migration` | YAML changelogs in that directory, as the starter's README asks | §6 |
+| Liquibase, migrations in `src/main/resources/db/migration` | YAML changelogs in that directory, as the starter's README asks, each with a rollback tested in the build | #97 |
 | Swagger UI and OpenAPI in `docs/openapi.yaml` | Generated by springdoc from the code; the committed file is checked against what the service serves | #104 |
 | Docker Compose for development | The starter's `docker-compose.yml` runs PostgreSQL and the service, built from a two-stage `Dockerfile` | #110, #111 |
-| Unit tests of the key business logic | Domain rules unit-tested on real objects, without mocks | §2.3, §10 |
+| Unit tests of the key business logic | Domain rules unit-tested on real objects, without mocks | #119 |
 | The starter's packages and directories | Kept, each package given a DDD role | #6, §3 |
-| Card number encrypted and masked | Generated with a Luhn check digit, encrypted at rest, shown only masked | #14, §5 |
+| Card number encrypted and masked | Generated with a Luhn check digit, encrypted at rest, shown only masked | #14, #85 |
+| Data encryption | Card numbers encrypted with AES-256-GCM and found through a keyed hash; passwords stored as BCrypt hashes, which are one-way rather than encrypted (§1.2) | #85, #86 |
+| Validation and error messages | problem+json with a stable `code`; each value's rule lives in its value object, and each field error carries its rule's code | #66, #77 |
+| Filtering and pagination | Filters per list, pages of at most 100, sorting by allowed properties only | #54, #68 |
+| A README with run instructions | An executable walkthrough that CI runs | #57 |
+| A public git repository | GitHub, with CI and a ruleset on `main` | #115, #116 |
 
 ## 15. Decision log
 
-Decisions made so far in phase 0. Each one records why; a later change updates its row and says what changed.
+Each decision records why. A change to a decision the repository already holds updates its row, marked *Changed*, with what changed and why.
 
 | # | Area | Decision | Why |
 |---|---|---|---|
