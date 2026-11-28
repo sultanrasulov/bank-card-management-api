@@ -12,8 +12,8 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 | 4. HTTP API | **written, reviewed** |
 | 5. Security | **written, reviewed** |
 | 6. Persistence | **written, reviewed** |
-| 7. Configuration and logging | written |
-| 8. API documentation | to be written |
+| 7. Configuration and logging | **written, reviewed** |
+| 8. API documentation | **written, reviewed** |
 | 9. Build, run, CI | started |
 | 10. Testing strategy | started |
 | 11. Delivery phases | to be written |
@@ -1047,7 +1047,51 @@ Settings with defaults in `application.yml`, each overridable the same way: `ban
 
 ## 8. API documentation
 
-To be written.
+The assignment asks for Swagger UI and an OpenAPI specification in `docs/openapi.yaml` (R19). springdoc-openapi generates the specification from the controllers and the request and response records, so the code is its one source; `docs/openapi.yaml` is the generated document, committed, and a test keeps it equal to what the service serves.
+
+### 8.1 What is served
+
+| Path | Content |
+|---|---|
+| `/swagger-ui.html` | Swagger UI, which redirects to `/swagger-ui/index.html` |
+| `/v3/api-docs` | The specification as JSON |
+| `/v3/api-docs.yaml` | The specification as YAML, the form committed as `docs/openapi.yaml` |
+
+- All three are public (§5.3) and served in every profile: the specification is the public contract of the API and holds nothing the API does not already answer.
+- The specification is OpenAPI 3.1 (`springdoc.api-docs.version: openapi_3_1`).
+- Swagger UI is served from the service's own origin, so its "Authorize" button and its requests work without CORS (§5.7): a reader logs in through `POST /auth/login`, pastes the token, and calls any endpoint their role allows.
+
+### 8.2 What the specification states
+
+- **Every operation** has a tag by area (`auth`, `me`, `admin`), a summary, and the requirement numbers of §4.2 in its description, so a reviewer can go from an endpoint to its requirement.
+- **Security.** One scheme, `bearerAuth` (HTTP bearer, JWT), applies to every operation except login.
+- **Values.** An amount is a string with the pattern `Money.PATTERN` (#77); identifiers are UUIDs; an expiry date has the pattern `YYYY-MM`. A value set fixed by the assignment or the model is a closed `enum`: the card status (R2), the role (R5), the block request's status and outcome. `UserStatus` lists its names as `x-extensible-enum` instead, since §13 foresees a third state and a generated client must accept it when it comes. The schemas come from the records and their annotations, so they cannot disagree with the validation.
+- **Headers.** `Idempotency-Key` is a required header of the two operations that create or move money (#75); every response documents `X-Request-Id` (#90); a 429 documents `Retry-After` (#81).
+- **Errors.** One `Problem` schema describes the problem+json document of §4.4, with `code`, `requestId` and `errors`. The `code` property is a string that lists every code of §4.4 as `x-extensible-enum`, not `enum`: the list grows, and a generated client must not fail on a code it does not know yet. The list comes from the same catalog that the test of §4.4 checks, so the specification cannot name a code the service does not have. An `OperationCustomizer` adds the error responses to every operation by one rule, all pointing to `Problem`, so no controller repeats them:
+
+  | Response | Added to |
+  |---|---|
+  | 400 | Every operation: even a `GET` by id has a path, and a nil UUID there is `identifier.invalid` |
+  | 401 | Every operation except login |
+  | 403 | Every operation under `/me/**` except `/me/password`, and under `/admin/**` |
+  | 404 | Every operation with an id in its path or its body: issuing a card names a cardholder, a transfer names two cards |
+  | 409 | Every operation that writes (`POST`, `PUT`, `DELETE`) except login, since `request.concurrent_modification` can answer any write; login writes only to the throttle's memory |
+  | 413 | Every operation with a body |
+  | 429 | Login and `PUT /me/password` |
+  | 500 | Every operation |
+
+  405, 406 and 415 follow from HTTP itself and are not listed per operation.
+
+  springdoc renders a Java enum as a closed `enum` by itself, so an `OpenApiCustomizer` in `config` moves the names of `UserStatus` into `x-extensible-enum` and drops its `enum`, and sets the `x-extensible-enum` of `Problem.code` from the catalog; the comparison of §8.3 shows any closed `enum` that slips back in.
+- **Examples.** The login, the issue of a card and the transfer carry an example request and response, with values like those of the README's walkthrough (§9).
+
+### 8.3 Keeping `docs/openapi.yaml` in step
+
+- **The output is deterministic.** Keys are sorted (`springdoc.writer-with-order-by-keys: true`), and the specification names one server, `/`, instead of the host and port of the request, so two runs on any machine produce the same text.
+- **A test compares.** An integration test, tagged R19, fetches `/v3/api-docs.yaml` and compares it with `docs/openapi.yaml`. On a difference it writes the generated text to `target/openapi.yaml` and fails with the command that updates the file.
+- **Line endings.** `.gitattributes` keeps `docs/openapi.yaml`, like every text file, in LF on every checkout, so the comparison holds on Windows too (§9); the test also normalizes line endings before it compares.
+- **`make openapi`** runs that test in its writing mode and replaces `docs/openapi.yaml`, so a change of the API and of its committed specification arrive in one commit, and a reviewer sees the contract change in the diff.
+- A second test, also tagged R19, opens `/swagger-ui.html` without a token and expects Swagger UI (§5.3).
 
 ## 9. Build, run, CI
 
@@ -1056,6 +1100,7 @@ To be written. Fixed so far: the PostgreSQL driver `org.postgresql:postgresql` h
 - The README's walkthrough is executable. Each of its steps is an `sh` block marked `<!-- walkthrough -->`; the smoke job extracts those blocks in order and runs them with `set -euo pipefail` against the composed stack. Every `curl` uses `--fail-with-body`, and a token or id passes from step to step through a shell variable filled by `jq`. CI therefore runs the very commands a reader runs, so the README cannot drift from the service.
 - The walkthrough issues two cards and makes one transfer between them, each request with its own fixed UUID as `Idempotency-Key`, and repeats the transfer unchanged to show the same transfer returned and the balance unchanged; it needs no tool beyond the prerequisites.
 - The walkthrough expects a fresh stack, and the README says so: "The walkthrough expects a fresh stack; `docker compose down -v` resets it." A second run on the same database stops where it registers its user, since that username already exists; CI starts a new stack every time.
+- `.gitattributes` holds `* text=auto eol=lf` and `*.cmd text eol=crlf`: every text file is checked out with LF on every system, so `mvnw` runs inside the Docker build and `docs/openapi.yaml` compares equal (§8.3) after a clone on Windows, and only `mvnw.cmd` keeps the CRLF that Windows needs.
 - The README lists its prerequisites: Docker with Compose 2.24 or later, curl 7.76 or later (the first with `--fail-with-body`) and `jq`.
 - The smoke job also runs the black-box smoke test (§12), which follows the same steps and asserts what the walkthrough only prints: the masked number, 401, 403, and "not found" for another user's card.
 - The smoke test carries the tag `smoke`, and the ordinary build excludes that tag (`excludedGroups`), so `./mvnw verify` needs no running stack. `make smoke` starts the composed stack, runs the walkthrough and then the tests tagged `smoke`; the smoke job runs the same target.
@@ -1103,7 +1148,7 @@ To be completed. Recorded so far:
 - **Another service verifies the tokens:** the signing moves to an asymmetric algorithm, so verifiers hold only a public key.
 - **Many users behind one NAT:** they share the per-address budget of #81; a deployment that serves such networks raises it or moves the throttle to a gateway.
 - **Lists grow large:** composite indexes for the default sorts, such as `(cardholder_id, issued_at desc, id)` where `closed_at is null`; until then the foreign-key indexes serve the lists.
-- **A third user state appears**, such as locking after failed logins: `UserStatus` gains a value; nothing else changes.
+- **A third user state appears**, such as locking after failed logins: `UserStatus` gains a value; nothing else changes, and generated clients accept it, since the specification lists the user status as `x-extensible-enum` (§8.2).
 
 ## 14. Approaches
 
@@ -1117,7 +1162,7 @@ What the assignment fixes, and what is chosen within it. Rows still marked "§n"
 | Spring Data JPA | JPA annotations on the domain entities | #4, #7 |
 | PostgreSQL or MySQL | PostgreSQL | #53 |
 | Liquibase, migrations in `src/main/resources/db/migration` | YAML changelogs in that directory, as the starter's README asks | §6 |
-| Swagger UI and OpenAPI in `docs/openapi.yaml` | §8 | §8 |
+| Swagger UI and OpenAPI in `docs/openapi.yaml` | Generated by springdoc from the code; the committed file is checked against what the service serves | #104 |
 | Docker Compose for development | §9 | §9 |
 | Unit tests of the key business logic | Domain rules unit-tested on real objects, without mocks | §2.3, §10 |
 | The starter's packages and directories | Kept, each package given a DDD role | #6, §3 |
@@ -1232,3 +1277,8 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 101 | Database session settings | `lock_timeout` and `idle_in_transaction_session_timeout` passed through Hikari's data-source properties, apart from the URL | A deployment's own JDBC URL cannot drop the bounds of #98 |
 | 102 | Default time zone | *Changed* §3.4: outside `config`, ArchUnit also bans `ZoneId.systemDefault()`, `TimeZone.getDefault()`, `java.util.Date` and `java.util.Calendar`; the image sets `TZ=UTC` | No code can depend on the host's zone, as §7.1 promises, and the image does not depend on the host either |
 | 103 | Shutdown and logs | Compose `stop_grace_period: 30s` over a 20-second shutdown phase, `ENTRYPOINT` in exec form; JSON logs in Elastic Common Schema; a 4xx logs its code, never an exception's message, and no `detail` quotes a request value | A clean stop is never cut by `SIGKILL`; log fields have standard names; a password typed into the wrong field never reaches a log or a response |
+| 104 | API documentation | springdoc generates the OpenAPI 3.1 specification from the code; `docs/openapi.yaml` is the committed YAML, compared with the served one by a test and replaced by `make openapi` | The code is the one source, the assignment's file exists and never drifts, and a contract change shows in the diff |
+| 105 | Deterministic specification | Sorted keys and the one server `/` | The same code gives the same file on every machine, so the comparison is exact |
+| 106 | Documented errors | One `Problem` schema; an `OperationCustomizer` adds the error responses by one rule; the `code` property lists the catalog of §4.4 as `x-extensible-enum`, and so does `UserStatus` | Every operation documents its errors without repeating them, the codes in the specification are the codes in the service, and a new code or user state breaks no generated client |
+| 107 | Swagger UI | Public and served in every profile, from the service's own origin | The assignment asks for it, the specification reveals nothing the API does not answer, and its requests need no CORS |
+| 108 | Line endings | `.gitattributes`: `* text=auto eol=lf`, `*.cmd text eol=crlf` | A clone on Windows builds and passes the specification test like any other, and `mvnw` runs in the Docker build |
