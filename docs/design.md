@@ -15,8 +15,8 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 | 7. Configuration and logging | **written, reviewed** |
 | 8. API documentation | **written, reviewed** |
 | 9. Build, run, CI | **written, reviewed** |
-| 10. Testing strategy | written |
-| 11. Delivery phases | to be written |
+| 10. Testing strategy | **written, reviewed** |
+| 11. Delivery phases | written |
 | 12. Requirements traceability | started |
 | 13. Revisit triggers | started |
 | 14. Approaches | started |
@@ -1263,7 +1263,7 @@ Gathered from the sections that decided them, so none is lost in phase planning:
 | Domain | Every method's rules and errors; a refused credit leaves both balances unchanged in memory; an event method sets its time to exactly `now` and changes no other field | §2.3, §2.5 |
 | Mapping | The first test of phase 2: typed identifiers in both roles, converters, queries, paging, MapStruct, `persist` without an extra `SELECT`, `@Immutable` with `@Version`, forced increments | §2.8 |
 | Atomicity | A refused credit and a refused approval leave nothing in the database, and no `Transfer` row | §2.3 |
-| Races | Promotion against issue, suspension against issue, close against a block request, two pending block requests, each held by the race gate and expecting its own conflict; two issues and two transfers under one idempotency key | §2.3, §4.2, §10.2 |
+| Races | Promotion against issue, suspension against issue, close against a block request, two pending block requests, each held by the race gate and expecting its own conflict; two admins demoting each other, held after authorization and before the admins' rows are locked, one succeeding and the other getting `user.last_active_admin`; two issues and two transfers under one idempotency key | §2.3, §4.2, §10.2 |
 | Locks | A lock wait beyond `lock_timeout` and a deadlock both answer 409 | §6.4 |
 | Constraints | Each mapped constraint provokes its code; every name of §4.4 exists in `pg_constraint` or `pg_indexes`; the translator maps a Russian-locale error; an unknown name answers 500 | §4.4, §6 |
 | Migrations | `updateTestingRollback` on an empty database | §6.6 |
@@ -1298,7 +1298,51 @@ These are three JaCoCo `check` rules: one per package for `entity` and `service`
 
 ## 11. Delivery phases
 
-To be written.
+The design is complete before any code; the code arrives in phases, each a vertical slice that ends green and mergeable.
+
+### 11.1 How a phase runs
+
+- **One branch per phase**, named by its kind and content (`feature/cards`), cut from `main`.
+- **The plan comes first.** The phase's first commit is its plan, `docs/superpowers/plans/<phase>.md`: the tasks in order, each with the tests that prove it and the requirements it serves.
+- **Test first.** Each behavior starts with a failing test that carries its requirement's tag (§12); the production code follows.
+- **Small commits** in Conventional Commits, each one building and passing on its own.
+- **The design stays true.** A decision that changes in a phase changes here in the same pull request, with a row in the decision log marked *Changed* for a reviewed section.
+- **What a phase adds to the API** reaches `docs/openapi.yaml` (`make openapi`, §8.3) and, where a reader would use it, the README's walkthrough (§9.5).
+- **A phase ends** in a pull request that passes all four CI jobs (§9.6) and is merged with a merge commit, so `main` shows one merge per phase and each phase's commits stay readable beneath it.
+
+### 11.2 Phases
+
+| # | Branch | Delivers | Requirements | State |
+|---|---|---|---|---|
+| 0 | `docs/design` | This document and `CLAUDE.md` | — | delivered |
+| 1 | `feature/walking-skeleton` | The build with every gate of §9.1; the `Dockerfile`, Compose, the `Makefile`, the CI workflow, Dependabot and pre-commit; an empty Liquibase changelog; `/actuator/health`; the filter chain with the public paths of §5.3 and everything else denied, 401 and 403 already as problem+json (#63), and Spring Boot's generated user switched off (`UserDetailsServiceAutoConfiguration` excluded), so no generated password is logged (§7.2); the error boundary with problem+json for the framework's errors and the `ErrorController`; the request context and logging of §7; configuration binding with its startup checks; the ArchUnit rules that already apply; the traceability test, the specification comparison and Swagger UI; a README that starts the stack and the smoke job that runs it | R15 (first codes), R17, R18, R19, R20, R21, R23 | planned |
+| 2 | `feature/domain-model` | `User` and `Card` with their value objects, event times and errors; their mapping, the card number's cipher and keyed hash, and the migrations of `users`, `cards` and `card_number_hashes`; the domain's unit tests | R1, R2, R3, R16 (card number), R22 | planned |
+| 3 | `feature/auth-and-users` | Login, tokens and their checks, the roles and the paths `/me` and `/admin`, the bootstrap of the first admin, the throttle, the audit log; user management under `/admin/users` and the own password under `/me/password` | R4, R5, R7, R16 (passwords) | planned |
+| 4 | `feature/cards` | Issuing with its idempotency key, the admin's lists and actions, the cardholder's cards with search and pages, closing | R6, R8, R9, R12, R13, R14 | planned |
+| 5 | `feature/transfers` | `Transfer` and `FundsTransfer`, its migration, `POST /me/transfers` with its idempotency key and the receipt by id | R11 | planned |
+| 6 | `feature/block-requests` | `CardBlockRequest`, its migration, submitting, the admin's lists and decisions, the effects of blocking and closing a card on a pending request | R10 | planned |
+| 7 | `chore/final-review` | The starter's `README_*.md` files deleted and the file test of R24; the final README; a review of the whole design against the code | R24 | planned |
+
+R15 grows in every phase with that phase's codes: each code of §4.4 arrives with the phase that first answers it, together with its test. A phase's pull request sets its row to `delivered`, and the traceability test of §12 requires evidence only for the requirements of delivered phases.
+
+R25 holds from the first push: the repository is public (§12).
+
+**Why this order.** The skeleton comes first, so every later phase lands on a pipeline that already checks everything. The domain and its mapping come before any endpoint, because typed identifiers are the riskiest technical bet (§2.8) and its fallback (§13) changes entities, not controllers. Authentication comes before cards, since every card endpoint needs a role. Transfers need cards, and block requests need both cards and the admin's actions, so they come last. Each aggregate arrives with the phase that first uses it.
+
+### 11.3 Checks the design schedules
+
+| Phase | Check | Section |
+|---|---|---|
+| 1 | Whether `dependencyConvergence` is quiet under the parent, or `requireUpperBoundDeps` takes its place | §9.1 |
+| 1 | The first FindSecBugs findings and the suppressions they need, each with its reason | §9.1 |
+| 2 | The first integration test: the typed-identifier mapping, tried in the order (a), (b), (c) | §2.8 |
+| 2 | Whether PIT runs on JUnit 6 | §10.4 |
+| 3 | Two admins demoting each other at once: both held by the race gate after authorization, before the admins' rows are locked; one succeeds, the other gets `user.last_active_admin` | §2.3, §10.3 |
+| 4 | The races of promotion and suspension against issue, and of two issues under one key | §2.3, §10.2 |
+| 5 | The atomicity of a refused credit in the database, and two transfers under one key | §2.3, §4.2 |
+| 5 | The lock timeout and the deadlock, once a transfer first locks rows | §6.4, §10.3 |
+| 6 | The races of close against a block request and of two pending block requests | §2.3, §10.2 |
+| 7 | The file test that no `README_*.md` is left | §12 |
 
 ## 12. Requirements traceability
 
@@ -1306,7 +1350,7 @@ To be written. Fixed so far:
 
 - A test that proves a requirement carries JUnit's `@Tag` with its number, for example `@Tag("R11")`. `make requirement R=R11` runs everything that proves R11; it stands for `./mvnw clean verify -Dgroups=R11 -Djacoco.skip=true`, because many requirements are proved by integration tests that only `verify` runs, and the coverage thresholds of §10 would fail on a subset of the tests.
 - `make requirement` fails when no test ran, and its message points to `make smoke`: a requirement proved only by the smoke test, such as R21, has no test in the ordinary build, and a mistyped number must not pass with zero tests either. After the run it sums `tests` minus `skipped` over `target/surefire-reports/*.xml` and `target/failsafe-reports/*.xml`; a zero sum fails it. The sum covers both plugins, because a requirement proved only by integration tests runs no unit test; `clean` keeps the reports of an earlier run out of it; and a disabled test proves nothing, so it does not count. `failsafe-summary.xml` has no `tests` attribute and adds nothing.
-- One test reads the numbers of §1.1 and the table of requirements proved outside tests below, both from this document, so the list lives in one place. It finds the tests through the JUnit Platform launcher (`LauncherFactory.create().discover(…)` over `com.example.bankcards`) and reads `TestIdentifier.getTags()`, the tags `-Dgroups` filters on. The check and `make requirement` therefore see the same tags, including two tags on one element, which compile into the `@Tags` container, tags inherited from a class, and tags inside a composed annotation. The launcher API comes from `junit-platform-launcher` in `test` scope. The test fails when:
+- One test reads the numbers of §1.1 and the table of requirements proved outside tests below, both from this document, so the list lives in one place. The test reads which phases of §11.2 are delivered and requires evidence only for their requirements; a phase's pull request marks its row, so the check grows with the code and covers every requirement once phase 7 is merged. It finds the tests through the JUnit Platform launcher (`LauncherFactory.create().discover(…)` over `com.example.bankcards`) and reads `TestIdentifier.getTags()`, the tags `-Dgroups` filters on. The check and `make requirement` therefore see the same tags, including two tags on one element, which compile into the `@Tags` container, tags inherited from a class, and tags inside a composed annotation. The launcher API comes from `junit-platform-launcher` in `test` scope. The test fails when:
   - a number has no tagged test and is not in the table below;
   - a tag names a number that §1.1 does not have, such as a typo;
   - a row of the table below names a number that §1.1 does not have;
@@ -1415,7 +1459,7 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 52 | Constraint names | Read from the PostgreSQL error's structured constraint field (`PSQLException.getServerErrorMessage().getConstraint()`), Hibernate's parsed name only as a fallback; one translator class owns the driver dependency | Hibernate 6.6 and 7.4 parse English message text, so a Russian-locale server would turn a 409 into a 500 |
 | 53 | Database | PostgreSQL | The assignment allows PostgreSQL or MySQL. The design relies on what PostgreSQL has: a partial unique index for the one pending block request per card, `timestamptz`, the constraint name as a structured field of the error protocol (#52), and rows locked in the order of `ORDER BY … FOR UPDATE` (#48) |
 | 54 | Card search | A cardholder's cards filter by status and by the last four digits, sort by an allow-listed set of fields and come in pages of bounded size | The assignment asks for search with pagination; the last four digits are the part of the number stored in clear, so they are what can be searched |
-| 55 | Traceability | Tests carry JUnit `@Tag("R<n>")` for the requirement they prove; one test finds the tests through the JUnit Platform launcher, reads §1.1 and the outside-tests table of §12 from this document, and fails when a requirement has neither a tagged test nor a row there, when a tag or a row names no requirement, or when a requirement has both; `make requirement R=<n>` runs one requirement's tests and fails when none ran | Fit to the requirements is checked by the build against the same tags `-Dgroups` selects, the list of evidence lives in one place, and a reviewer can run the tests of one requirement |
+| 55 | Traceability | *Changed* (§11.2, §12): evidence is required only for the requirements of delivered phases, read from the State column of §11.2. Tests carry JUnit `@Tag("R<n>")` for the requirement they prove; one test finds the tests through the JUnit Platform launcher, reads §1.1 and the outside-tests table of §12 from this document, and fails when a requirement has neither a tagged test nor a row there, when a tag or a row names no requirement, or when a requirement has both; `make requirement R=<n>` runs one requirement's tests and fails when none ran | Fit to the requirements is checked by the build against the same tags `-Dgroups` selects, the list of evidence lives in one place, and a reviewer can run the tests of one requirement |
 | 56 | Development secrets | Compose runs the `dev` profile on the committed `dev-only-…` values; outside `dev` the service refuses them, and every key's format is validated at startup | A clean clone starts with no setup step, and the published keys can never run a deployment |
 | 57 | Executable README | CI extracts the README's marked walkthrough blocks and runs them against the composed stack | The README a reviewer follows is the one CI has just run |
 | 58 | Domain errors | Live in `entity` with the model; `exception` holds the error boundary: the problem+json handler and the constraint translator | A domain error is part of the domain's language and is thrown by the model; turning it into HTTP is the adapter's job |
@@ -1485,3 +1529,5 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 122 | Coverage | JaCoCo over unit and integration tests: 95% of lines and branches in `entity`, 90% and 85% in `service`, 80% and 70% for the whole code; only the application class and generated mappers excluded | The bar is highest where the graded rules live, and no code is excluded to make a number |
 | 123 | Mutation testing | PIT on `entity` as a report through `make mutation`, outside `verify`; its support of JUnit 6 is checked in phase 2 | It shows whether the domain's tests would notice a changed rule, which coverage cannot; a report costs no build time and no flaky gate |
 | 124 | Database errors in logs | *Changed* §7.1, §7.2: the driver runs with `logServerErrorDetail=false`; Hibernate's `SqlExceptionHelper` logs nothing; the error boundary is the one place that logs a database error | PostgreSQL's details quote row values, a unique key or, for a `CHECK`, the whole failing row with its password hash and ciphertext, and none of them may reach a log |
+| 125 | Phases | Seven phases after this one: the walking skeleton, the domain with its mapping, authentication and users, cards, transfers, block requests, a final review; each aggregate arrives with the phase that first uses it | Every phase lands on a pipeline that checks everything, the riskiest bet is tested before any endpoint depends on it, and each phase builds only on what is merged |
+| 126 | Phase workflow | A branch per phase; its plan as the first commit; tests first with their requirement tags; Conventional Commits; the design updated in the same pull request; merged with a merge commit after all CI jobs pass; the pull request marks its phase `delivered` in §11.2 | Each phase is reviewable on its own, the design never trails the code, and `main` shows one merge per phase |
