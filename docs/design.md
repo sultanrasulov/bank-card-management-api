@@ -10,7 +10,7 @@ A section marked *reviewed* is frozen: it changes only together with a row in th
 | 2. Domain model | **written, reviewed** |
 | 3. Architecture | **written, reviewed** |
 | 4. HTTP API | **written, reviewed** |
-| 5. Security | started |
+| 5. Security | **written, reviewed** |
 | 6. Persistence | started |
 | 7. Configuration and logging | started |
 | 8. API documentation | to be written |
@@ -299,7 +299,7 @@ Suspending a user does not touch their cards; an admin can still manage them.
 | `requireCreditable(amount, today)` | status is `ACTIVE`; amount positive; the new balance within the `Money` maximum | invalid (`NonPositiveTransferAmount`); conflict (`CardNotActive`, `BalanceLimitExceeded`) |
 | `debit(amount, today)` | runs `requireDebitable` first, then changes the balance | as `requireDebitable` |
 | `credit(amount, today)` | runs `requireCreditable` first, then changes the balance | as `requireCreditable` |
-| `requestBlock(requestId, requester, now, today)` returns `CardBlockRequest` | the requester holds the card; status is `ACTIVE` | not found (`CardNotFound`) for another user's card; conflict (`CardNotActive`) |
+| `requestBlock(blockRequestId, requester, now, today)` returns `CardBlockRequest` | the requester holds the card; status is `ACTIVE` | not found (`CardNotFound`) for another user's card; conflict (`CardNotActive`) |
 | `close(now)` | not closed; balance is zero; `now` not before `issuedAt`. Any status | conflict (`CardHasBalance`) |
 | `sameIssue(cardholderId, initialBalance, expiryDate?)` | — true when the cardholder and the initial balance are equal and the expiry date is absent or equal: the request repeats the one that issued the card | — |
 | `isHeldBy(UserId)` | — | — |
@@ -616,6 +616,7 @@ ArchUnit checks every rule below on the production classes, in one test class in
 | Dates and times | An expiry date is `"2030-11"`; an instant is ISO 8601 in UTC with `Z` |
 | Absent values | `null`, never an omitted property: a pending block request has `"decidedAt": null` |
 | Unknown properties | Rejected with 400, so a misspelled `"ammount"` is an error, not a silently dropped field |
+| Request size | A body is at most 16 KB, many times the largest request of §4.2; a larger one is 413 `request.too_large`. A filter checks `Content-Length` at once and wraps the input stream, so a chunked body stops at the limit and is never read whole. Jackson's `StreamReadConstraints` are set explicitly: strings of at most 1 KB, nesting of at most 10 levels. Tests send an oversized body both ways and a deeply nested one |
 | JSON settings | Every behavior of this table is set explicitly in the Jackson configuration, never left to a default: unknown properties fail, absent values are written as `null`, instants are written as ISO 8601 text, and a scalar is never coerced into another type (a number into a string field fails). Each has its own test |
 | Passwords | 8 to 72 bytes in UTF-8, checked at registration, at setting a password, at login and at changing one's own password, for both fields (`request.invalid`, field code `password.invalid`); 72 bytes are 72 Latin or 36 Cyrillic letters. BCrypt hashes only the first 72 bytes: Spring Security 7 refuses to hash a longer password, which would be a 500, and when checking one compares only its first 72 bytes, so a stored 72-byte password followed by anything would sign in. The first admin's `ADMIN_PASSWORD` is checked by the same rule at startup (§7) |
 | Validation | A rule of a value lives once, in its value object. A request field is checked by an annotation that builds the value (`@ValidMoney` calls `Money.parse`, `@ValidUsername` builds a `Username`), and the OpenAPI pattern reads the same constant (`@Schema(pattern = Money.PATTERN)`). Every broken field is reported at once, each with the code of its rule (§4.4) |
@@ -638,7 +639,7 @@ All paths are under `/api/v1`.
 | `POST /me/transfers` | Moves money between two of the caller's cards; requires the header `Idempotency-Key` | 201 | R11 |
 | `GET /me/transfers/{transferId}` | One of the caller's transfers | 200 | R11 |
 | `POST /me/cards/{cardId}/block-requests` | Submits a block request for one of the caller's cards | 201 | R10 |
-| `GET /me/block-requests/{requestId}` | One of the caller's block requests, with its decision | 200 | R10 |
+| `GET /me/block-requests/{blockRequestId}` | One of the caller's block requests, with its decision | 200 | R10 |
 | `PUT /me/password` | Changes the caller's own password, given the current one; every token issued before stops working, the caller's included | 204 | R4 |
 | `POST /admin/users` | Registers a user | 201 | R7 |
 | `GET /admin/users` | Users, filtered and paged | 200 | R7, R14 |
@@ -654,9 +655,9 @@ All paths are under `/api/v1`.
 | `POST /admin/cards/{cardId}/activate` | Activates the card | 200 | R6, R13 |
 | `DELETE /admin/cards/{cardId}` | Closes the card and cancels its pending block request | 204 | R6, R13 |
 | `GET /admin/block-requests` | Block requests, filtered and paged | 200 | R10, R14 |
-| `GET /admin/block-requests/{requestId}` | One block request | 200 | R10 |
-| `POST /admin/block-requests/{requestId}/approve` | Approves the request and blocks its card | 200 | R10 |
-| `POST /admin/block-requests/{requestId}/reject` | Rejects the request | 200 | R10 |
+| `GET /admin/block-requests/{blockRequestId}` | One block request | 200 | R10 |
+| `POST /admin/block-requests/{blockRequestId}/approve` | Approves the request and blocks its card | 200 | R10 |
+| `POST /admin/block-requests/{blockRequestId}/reject` | Rejects the request | 200 | R10 |
 
 Request bodies:
 
@@ -717,12 +718,14 @@ Every error, from a controller, the filter chain or the container (§3.3), is on
   "status": 409,
   "detail": "The card does not have enough money for this transfer",
   "instance": "/api/v1/me/transfers",
-  "code": "card.insufficient_funds"
+  "code": "card.insufficient_funds",
+  "requestId": "6f1c2a9e-5b7d-4c1e-9a3f-2d8e7b6c5a41"
 }
 ```
 
 - `code` is the contract: stable, machine-readable, listed below. `detail` is for people and may change. Neither carries a stack trace, SQL, a class name or a card number; a 500 carries a generic `detail`, and the log holds the cause (§7).
 - `type` is `about:blank`: the status and `code` identify the problem, so the service needs no problem pages to host.
+- `requestId` repeats the response's `X-Request-Id` (#90), so an error read on its own, copied into a ticket or kept by a client that logs bodies, still leads to its log lines; for a 500, whose `detail` is generic, it is the only link to the cause. `instance` stays the request path.
 - A validation error has the code `request.invalid` and adds `errors`, one entry per broken field, parameter or header, each with the code of the broken rule: `"errors": [{ "field": "amount", "code": "money.invalid", "detail": "must be a decimal with at most two fraction digits" }]`. The table marks these codes "field".
 - The categories of §2.7 map to statuses: invalid → 400, not found → 404, conflict → 409.
 
@@ -734,6 +737,7 @@ Every error, from a controller, the filter chain or the container (§3.3), is on
 | `request.method_not_allowed` | 405 | The path exists, the method does not |
 | `request.not_acceptable` | 406 | The client accepts no JSON |
 | `request.unsupported_media_type` | 415 | The body is not `application/json` |
+| `request.too_large` | 413 | A request body above 16 KB, by its `Content-Length` or, for a chunked body, at the byte that crosses the limit |
 | `request.concurrent_modification` | 409 | Another request changed the same aggregate first (§2.8), or `uq_cards_idempotency_key` in a race of two issues with one key; the request may be retried, and a repeated issue then returns the stored card |
 | `auth.invalid_credentials` | 401 | Login with an unknown username, a wrong password or a suspended user: one answer for all three |
 | `auth.unauthenticated` | 401 | No token, an invalid or expired token, a token issued before the user's password was last set (#80), or the token's user is suspended (#12) |
@@ -777,7 +781,100 @@ Every error, from a controller, the filter chain or the container (§3.3), is on
 
 ## 5. Security
 
-To be written. Fixed so far: a user changes their own password with the current one (#79). A password an admin sets, at registration or by a reset, is known to that admin until the user changes it. Setting a password revokes every token issued before it (#80): the adapter, which reads the user on every request anyway (#12), refuses a token whose `iat` is earlier than `passwordChangedAt` truncated to the second, since `iat` holds whole seconds. A token issued within the same second, before the change, lives until it expires; that second is the remaining window. The decoder requires `iat` (`JwtClaimValidator` on `JwtClaimNames.IAT` with `Objects::nonNull`, added to the default validators, which check only `exp` and `nbf`), and a token without it is `auth.unauthenticated`. The service refuses development secrets outside the `dev` profile and checks the format of every key at startup (§7). Login authenticates through Spring Security's `DaoAuthenticationProvider`, which checks the password against a dummy hash for an unknown username, so the response time does not reveal which usernames exist. The user's status is checked after the password, in the provider's post-authentication checks: the default pre-authentication checks would answer a suspended user before checking the password, faster and without a valid password, and so reveal the suspension. Every failure is the one 401 of #71. Attempts are throttled in memory (#81). Login counts failures per normalized username and client address, and per client address across all usernames; the client address is the socket's remote address, since forwarded headers are not trusted. An IPv6 client address is keyed by its /64 prefix, since one client usually holds the whole prefix; an IPv4-mapped address counts as its IPv4 address, keyed in full. The three failures of #71 count alike, so the limit reveals nothing more than the 401 does, and the check runs before BCrypt. `PUT /me/password` counts every attempt per user and client address, since a success revokes the token anyway (#80), and a thief holding a token cannot use up the owner's attempts from another address. Five per username and address, or fifty per address, within fifteen minutes answer 429 `auth.too_many_attempts` with `Retry-After`; a successful login resets its pair's count. The throttle slows guessing, including one password tried against many usernames, without locking an account: no key is the username alone, so no one can lock a user out from another address. The throttle lives in `security` (`AttemptThrottle`), next to the login's authentication; its memory is bounded, its time comes from the shared `Clock`, and it serves one instance (§13).
+What is protected: money, which moves only between a cardholder's own cards, and card numbers, which leave the system only masked (R3). Three kinds of caller reach the API: anyone, for login and the documentation; a cardholder, role `USER`; and a bank employee, role `ADMIN` (R5).
+
+### 5.1 Authentication
+
+- **Login** (`POST /auth/login`, R4) authenticates through Spring Security's `DaoAuthenticationProvider`. For an unknown username it checks the password against a dummy hash, so the response time does not reveal which usernames exist. The user's status is checked after the password, in the provider's post-authentication checks: the default pre-authentication checks would answer a suspended user before checking the password, faster and without a valid password, and so reveal the suspension. Every failure is the one 401 of #71, and the throttle of §5.6 runs before the password is checked.
+- **Passwords** are hashed with BCrypt behind Spring Security's `DelegatingPasswordEncoder`, so a stored hash carries its algorithm (`{bcrypt}…`) and a later algorithm is a new prefix, not a migration. The cost factor is 12, set in configuration; tests set 4 to stay fast. The encoder is assembled by hand, `new DelegatingPasswordEncoder("bcrypt", Map.of("bcrypt", new BCryptPasswordEncoder(cost)))`, because `PasswordEncoderFactories.createDelegatingPasswordEncoder()` fixes the cost at 10; the provider builds its dummy hash with the same encoder, so the timing stays equal. A password is 8 to 72 bytes in UTF-8, because BCrypt reads only 72 (#73).
+- **Who knows a password.** A user changes their own password with the current one (#79). A password an admin sets, at registration or by a reset, is known to that admin until the user changes it.
+- **The first admin** is created at startup from `ADMIN_USERNAME` and `ADMIN_PASSWORD` when no user has that username (#10), through `UserService` (§3.1).
+
+### 5.2 Tokens
+
+| Property | Choice |
+|---|---|
+| Algorithm and key | HS256 with a 256-bit key: the service both issues and verifies its tokens, so the key never leaves it. The decoder is built with `NimbusJwtDecoder.withSecretKey`, which accepts HS256 only, so a token signed otherwise, or with `alg: none`, is refused |
+| Claims | `iss` (`bank-card-management-api`), `sub` (the user's id), `iat`, `exp`; header `typ: JWT`. No role and no username: both are read from the database on every request (#12) |
+| Lifetime | 30 minutes (#25), from `TokenSettings` |
+| Validation | The signature; `typ`; `iss` (`JwtIssuerValidator`); `exp` by a `JwtTimestampValidator` with zero clock skew that reads the shared `Clock`, since the process that issues a token also checks it; `iat` present (`JwtClaimValidator` on `JwtClaimNames.IAT` with `Objects::nonNull`). Then the adapter loads the user by `sub`: a missing or suspended user, or a token whose `iat` is earlier than `passwordChangedAt` truncated to the second, is refused. Every refusal is 401 `auth.unauthenticated` |
+| Transport | The `Authorization: Bearer` header only, never a cookie or a query parameter. A browser therefore never attaches a token by itself, so cross-site request forgery has nothing to forge: CSRF protection is off and sessions are `STATELESS` |
+| Revocation | Setting a password ends every token issued before it (#80); suspending a user ends their tokens at once (#12). A token issued within the same second as a password change, before it, lives until it expires; that second is the remaining window |
+
+### 5.3 Authorization
+
+The role is checked by path, in the filter chain, and nowhere else. The first matching rule applies:
+
+| Path | Access |
+|---|---|
+| The `ERROR` dispatch | Permitted, so a fault keeps its status (#63) |
+| `POST /api/v1/auth/login` | Anyone |
+| `GET` `/swagger-ui.html`, `/swagger-ui/**`, `/v3/api-docs`, `/v3/api-docs/**`, `/v3/api-docs.yaml` | Anyone (§8). Each path is listed: `/swagger-ui/**` does not match `/swagger-ui.html`, nor `/v3/api-docs/**` match `/v3/api-docs.yaml`, since each is one path segment of another name |
+| `GET /actuator/health` | Anyone, for the Compose health check (§9); no other actuator endpoint is exposed |
+| `/api/v1/me/password` | A valid token, any role |
+| `/api/v1/me/**` | Role `USER` |
+| `/api/v1/admin/**` | Role `ADMIN` |
+| Anything else | Denied |
+
+- **Ownership is checked by the query.** A service reads a cardholder's card, transfer or block request with the caller's id in the `WHERE` clause (#48), so another user's resource does not exist for the caller and answers 404 (#24). Method-security annotations are not used: the path decides the role, the query decides the owner, each in one place.
+- **Authorities.** The adapter maps the stored `Role` to a `ROLE_` authority and the stored `UserStatus` to Spring Security's `enabled` (#28).
+- **One test walks the whole table.** A parameterized integration test takes every endpoint from Spring MVC's handler mappings, calls it with no token, a `USER` token and an `ADMIN` token, and expects 401, 403 or no authorization error as the table above gives for its path; a second one calls every `/me` endpoint that takes an id with another cardholder's id and expects 404. A new endpoint is covered the day it appears. The documentation paths are served by springdoc, not by a controller, so they are not in the handler mappings: a separate test calls each of them without a token and expects 200.
+
+### 5.4 Card numbers
+
+| Concern | Choice |
+|---|---|
+| Encryption at rest (R3, R16) | AES-256-GCM with a fresh random 96-bit nonce for every encryption, stored in one `bytea`: a key-version byte, the nonce, the ciphertext with its tag. The key-version byte is passed to GCM as associated data, so the tag covers the whole stored value, and any change to it, the version byte included, fails on decryption, and the fresh nonce makes one number encrypt differently every time, so ciphertexts reveal no equality |
+| Lookup | HMAC-SHA256 of the 16 digits with a second key under the unique index `uq_cards_number_hash`, for the uniqueness check and the race guard of §2.3. Equality is the only question ever asked of a card number |
+| Keys | Two keys of 32 bytes. The hash key is as secret as the encryption key: with the BIN configured and the last four digits in clear, six digits are unknown, and the Luhn check digit among the last four leaves about a hundred thousand candidates per card, which the hash key and a copy of the table would test in well under a second. Two keys keep each to one purpose |
+| In clear | The last four digits, for the mask and the search (#54); the mask shows nothing more |
+| In memory | The full number exists only as a `CardNumber`, whose `toString()` is the mask, and is decrypted only when a card is loaded; it reaches no response, no log and no error |
+| Classes | The cipher and the keyed hash are plain Java in `util`; the converter that encrypts is a Spring bean in `repository` (§3.1); §6 shows how the hash reaches its column |
+
+Tests read the `cards` row directly and find no 16-digit number in it, decrypt a ciphertext with a changed byte and expect a failure, and capture the log of a whole card flow and find no number in it.
+
+The key-version byte lets the service read rows written under an earlier key; rotating a key is in §13.
+
+### 5.5 Secrets
+
+- Five secrets: the token signing key, the card encryption key, the card hash key, the database password and `ADMIN_PASSWORD`. Each comes from the environment, is checked for its format at startup, and is refused outside the `dev` profile when it still holds a `dev-only-…` value (#56, §7).
+- Each of the service's own secrets is bound as a type whose `toString()` hides the value, so neither a log line nor a dump of the configuration shows it. The database password is bound by Spring Boot's own datasource properties; the check of #56 covers it as well, and the actuator exposes only health, so no endpoint shows it.
+
+### 5.6 Attempt throttling
+
+Attempts are throttled in memory (#81).
+
+- **Login** counts failures per normalized username and client address, and per client address across all usernames. The client address is the socket's remote address, since forwarded headers are not trusted. An IPv6 client address is keyed by its /64 prefix, since one client usually holds the whole prefix; an IPv4-mapped address counts as its IPv4 address, keyed in full.
+- The three failures of #71 count alike, so the limit reveals nothing more than the 401 does, and the check runs before BCrypt, so a refused attempt costs the server almost nothing.
+- **`PUT /me/password`** counts every attempt per user and client address, since a success revokes the token anyway (#80), and a thief holding a token cannot use up the owner's attempts from another address.
+- **Limits.** Five per username and address, or fifty per address, within fifteen minutes answer 429 `auth.too_many_attempts` with `Retry-After`; a successful login resets its pair's count.
+- The throttle slows guessing, including one password tried against many usernames, without locking an account: no key is the username alone, so no one can lock a user out from another address.
+- The throttle lives in `security` (`AttemptThrottle`), next to the login's authentication; its memory is bounded, its time comes from the shared `Clock`, and it serves one instance (§13).
+
+### 5.7 Headers and browsers
+
+- Spring Security's default headers stay on: `Cache-Control: no-cache, no-store, max-age=0, must-revalidate`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Strict-Transport-Security` on requests that arrive over TLS. The service adds `Content-Security-Policy: frame-ancestors 'none'` and `Referrer-Policy: no-referrer`; the policy restricts only framing, so Swagger UI keeps its scripts.
+- CORS is not configured, so a page from another origin cannot call the API from a browser; Swagger UI is served from the service's own origin.
+- An error body never carries a stack trace, SQL or a class name (§4.4), and Spring Boot's error attributes include none of them.
+
+### 5.8 Threats and answers
+
+The OWASP API Security Top 10 (2023), mapped to this design:
+
+| Risk | Answer |
+|---|---|
+| API1 Broken object level authorization | Ownership in every query; another user's object is 404 (§5.3, #24, #48) |
+| API2 Broken authentication | BCrypt, throttled attempts, one answer in body and timing, short tokens revoked by a password change or a suspension (§5.1, §5.2, §5.6) |
+| API3 Broken object property level authorization | Responses are records written for the API (§3.3); unknown request properties are rejected, so no field can be set that the request does not define (#67) |
+| API4 Unrestricted resource consumption | Request bodies of at most 16 KB (413 `request.too_large`) with Jackson's read constraints on string length and nesting; pages of at most 100 (#68); throttled login and password changes (#81) |
+| API5 Broken function level authorization | Roles by path, denied by default, checked by one test over every endpoint (§5.3) |
+| API6 Unrestricted access to sensitive business flows | Money is created or moved once per idempotency key (#75) |
+| API7 Server-side request forgery | The service makes no outbound request |
+| API8 Security misconfiguration | Explicit headers, development secrets refused outside `dev`, only health exposed, CodeQL and an image scan in CI (§5.5, §5.7, §9) |
+| API9 Improper inventory management | One versioned API, described by `docs/openapi.yaml` (§8) |
+| API10 Unsafe consumption of APIs | The service consumes no other API |
+
+The API list has no entry for logging; the OWASP Top 10 (2021) has, as A09 Security Logging and Monitoring Failures. Security events go to an audit log that never holds a password, a token or a card number (§7).
 
 ## 6. Persistence
 
@@ -785,12 +882,14 @@ To be written. Fixed so far: the names of unique constraints and indexes are par
 
 ## 7. Configuration and logging
 
-To be written. Fixed so far: `docker compose up --build` works from a clean clone without any setup step, because Compose reads the committed `.env.example`, which holds development-only values for every secret (the JWT signing key, the card-number encryption and hashing keys, `ADMIN_PASSWORD`); an optional `.env` overrides them. The values look like what they are (`dev-only-…`), and the secret scanner allows `.env.example` by an explicit, narrow entry rather than by a general exclusion.
+To be written. Fixed so far: `docker compose up --build` works from a clean clone without any setup step, because Compose reads the committed `.env.example`, which holds development-only values for every secret (the JWT signing key, the card-number encryption and hashing keys, the database password, `ADMIN_PASSWORD`); an optional `.env` overrides them. The values look like what they are (`dev-only-…`), and the secret scanner allows `.env.example` by an explicit, narrow entry rather than by a general exclusion.
 
 - The optional `.env` is an `env_file` entry with `required: false`, which needs Docker Compose 2.24 or later; the README states that version.
 - Compose sets `SPRING_PROFILES_ACTIVE=dev`. Outside the `dev` profile the service refuses to start when any secret still holds a `dev-only-…` value, so a deployment cannot run on the published keys.
 - Every secret is bound through `@ConfigurationProperties` with `@Validated` and checked for its format at startup, for example the encryption key as 32 bytes in base64url; a malformed key stops the start instead of failing on the first request.
 - `ADMIN_PASSWORD` is checked at startup by the password rule of §4.1, 8 to 72 bytes in UTF-8, so a bootstrap cannot fail on the first hash.
+- **Audit log.** Security events are written by one logger, `audit`: failed logins and throttled attempts; a user's own password change and an admin's reset; a change of role, a suspension and a reactivation; the issue, block, activation and close of a card; the decisions on block requests. Each entry holds the acting user's id, the object's id and the client address, and never a password, a token or a card number. A failed login with an unknown username is recorded as an unknown user, without the username, since people sometimes type a password into that field (OWASP Logging Cheat Sheet). A test captures the log of each event and checks both what it holds and what it never holds.
+- **Request context.** Two filters fill SLF4J's MDC, so a service writes an audit event without any HTTP type (§3.4) and the log layout adds the context to every line. The first runs before Spring Security's filter chain: it creates a request id, puts it and the client address into the MDC, and returns it as `X-Request-Id`; an incoming `X-Request-Id` is ignored, as forwarded headers are (§5.6). The second runs in the chain after the token is checked and adds the caller's id; a login has none yet, so a failed login is recorded with its address and request id. Each filter clears its keys in `finally`. The first also runs on the `ERROR` dispatch (`shouldNotFilterErrorDispatch` returns `false`) and takes the id kept as a request attribute, since the container renders `/error` after the first pass has cleared the MDC; a test makes a filter fail and finds the same `X-Request-Id` in the response and in the log line. The audit log records the full client address; the /64 prefix keys only the throttle. Every error body also carries the request id as `requestId` (#91).
 - Tests generate their own keys and never use the values of `.env.example`, so the guard holds in tests as it does in a deployment.
 
 ## 8. API documentation
@@ -846,6 +945,9 @@ To be completed. Recorded so far:
 
 - **Typed identifiers do not map on Hibernate 7** (neither mapping (a) nor (b) of §2.8 passes the first integration test of phase 2): entities store plain `UUID`, and their accessors and domain method signatures convert at the entity boundary, so services keep the typed identifiers. The repositories become `JpaRepository<Card, UUID>`, since the identifier parameter must equal the entity's identifier type; typed identifiers survive there only in default methods that unwrap them. The mix-up protection of `requestBlock(…)` and `FundsTransfer.execute(…)` stays, because it lives in the signatures.
 - **More than one instance:** the throttle of #81 moves to a gateway or a shared store.
+- **A key must be rotated:** the card encryption key gets a new version byte and the old key stays readable until a migration re-encrypts every row; a new token signing key ends every token at once, which costs one login per user within 30 minutes.
+- **A new card hash key:** it changes every hash, so one migration decrypts each number and writes its new hash, while the unique index guards the result.
+- **Another service verifies the tokens:** the signing moves to an asymmetric algorithm, so verifiers hold only a public key.
 - **Many users behind one NAT:** they share the per-address budget of #81; a deployment that serves such networks raises it or moves the throttle to a gateway.
 - **A third user state appears**, such as locking after failed logins: `UserStatus` gains a value; nothing else changes.
 
@@ -954,3 +1056,14 @@ Decisions made so far in phase 0. Each one records why; a later change updates i
 | 79 | Own password | *Changed* §2.3: every user, admin or cardholder, changes their own password with `PUT /me/password`, giving the current one; a wrong current password is 400 `auth.wrong_current_password`; the admin's endpoint refuses the caller's own id (`user.self_modification`); `/me` is the caller whatever the role, and its cardholder resources need `USER` | The user takes the password out of the admin's knowledge; a stolen token alone cannot replace any password, an admin's included; the token stays valid, so a 401 would mislead the client |
 | 80 | Token revocation | *Changed* §2.2, §2.3, §2.5: `User.passwordChangedAt`, a `PasswordChangedAt` event time set by `register` and `changePassword(passwordHash, now)`; the security adapter refuses a token issued before it, compared at whole seconds | A password changed after a suspected theft also ends the stolen token, at the cost of one comparison on a user the adapter reads anyway (#12); an admin's reset works the same way |
 | 81 | Attempt throttling | In memory, with no new dependency: login failures per username and client address and per client address, own-password attempts per user and client address; five per pair and fifty per address in fifteen minutes answer 429 `auth.too_many_attempts` with `Retry-After` | A password cannot be guessed at the speed of the server, one password cannot be sprayed across many usernames, no one can lock a victim out or use up an owner's attempts, and the limit reveals no more than the 401 of #71 |
+| 82 | Token signing | HS256 with a 256-bit key; the decoder accepts HS256 only; claims `iss`, `sub`, `iat`, `exp`; 30 minutes | The service issues and verifies its own tokens, so the key never leaves it, and a token with another algorithm or `alg: none` is refused |
+| 83 | Token checks | Issuer, type and expiry with zero clock skew on the shared `Clock`; `iat` required; the user loaded by `sub` must exist, be active and have set their password before `iat`; bearer header only, sessions `STATELESS`, CSRF protection off | The process that issues a token checks it, so no skew is needed, and tests control time; a token in a header is never sent by a browser on its own, so there is nothing to forge across sites |
+| 84 | Authorization | Roles by path in the filter chain, denied by default; ownership by the caller's id in every query; one test calls every endpoint as nobody, `USER` and `ADMIN` | Each concern is decided in one place, and a forgotten rule fails a test instead of opening an endpoint |
+| 85 | Card number protection | AES-256-GCM with a random nonce and a key-version byte passed as associated data; HMAC-SHA256 with a separate key for the unique lookup; only the last four digits in clear | Tampering fails decryption, equal numbers look different at rest, each key, equally secret, serves one purpose, and a key can be rotated |
+| 86 | Password hashing | BCrypt, cost 12, behind `DelegatingPasswordEncoder` | Each hash names its algorithm, so a stronger one can follow without a migration; tests lower the cost to stay fast |
+| 87 | Secrets in memory | Bound as a type whose `toString()` hides the value; the actuator exposes only health | A secret cannot reach a log or a configuration dump by accident |
+| 88 | Headers and CORS | Spring Security's defaults, plus `frame-ancestors 'none'` and `no-referrer`; no CORS configuration | The API is never framed and leaks no referrer, and no other origin can call it from a browser |
+| 89 | Audit log | One `audit` logger records failed and throttled logins, password and role changes, suspensions, card lifecycle actions and block-request decisions, with actor, object and client address, never a password, a token, a card number or an unknown username | Security events can be traced to a person and an address, as OWASP Top 10 (2021) A09 expects, without the log becoming a store of secrets |
+| 90 | Request context | A filter before Spring Security creates a request id and puts it and the client address into the MDC, also on the `ERROR` dispatch; a filter after the token check adds the caller's id; every response carries `X-Request-Id` | Services log audit events without HTTP types, every line of one request shares its id, the error page's lines included, and a client can quote the id |
+| 91 | Request id in errors | *Changed* §2.3, §4.2, §4.4: every problem+json carries `requestId`, the value of `X-Request-Id`, and `instance` stays the request path; the block request's path variable and parameter become `blockRequestId` | An error read without its headers still leads to its log lines, a 500 says nothing else, and no response uses one name for two things |
+| 92 | Request size | *Changed* §4.1, §4.4: a request body above 16 KB is 413 `request.too_large`; Jackson's read constraints bound string length and nesting depth | The largest request is well under 1 KB, so a bigger body is never legitimate, and the server reads no more than it needs |
