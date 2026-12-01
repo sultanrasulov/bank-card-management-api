@@ -52,7 +52,7 @@ These failure modes are implied by the spec but not named in it. Each is covered
 
 1. A body of exactly 16 KB passes, one byte more is 413; a chunked body is cut at the limit, never read whole (Task 7).
 2. A path with an encoded line break (`%0a`) answers 400 `request.malformed`, not 500, and its log line stays one line (Tasks 5 and 7).
-3. When several settings are missing or wrong, the start fails once with a report of all of them, not one per attempt (Task 3).
+3. When several settings are missing or wrong, the start fails once with a report of all of them, not one per attempt: every development value in one refusal, every invalid `bank.*` setting in one validation failure (Task 3).
 4. An incoming `X-Request-Id`, even with a line break or 10 KB long, reaches neither the response nor the log (Task 5).
 5. An error document holds no member whose value is `null`: a 401 or a 500 has no `"errors": null` (Task 6).
 
@@ -128,6 +128,11 @@ Commit: `feat(config): bind settings and refuse development secrets`
 - [ ] The secret type's `toString()` shows no part of its value.
 - [ ] A deliberate, uncommitted field injection fails the build with a message that names it.
 
+**Known pitfalls (verified):**
+- The binder stops at the first value it cannot convert, and each `@ConfigurationProperties` bean fails on its own; so `bank.*` binds into one root record, whose Bean Validation reports every violation in one failure, and a later setting joins it as a nested record with `@Valid`.
+- The guard runs before any binding, so a development value is refused before an invalid setting is reported; each check reports all of its own findings at once.
+- A record whose constructor is not public cannot be converted from a setting's text: `Secret` declares its canonical constructor `public`, and a test binds it.
+
 ---
 
 ### Task 4: PostgreSQL and Liquibase
@@ -139,7 +144,7 @@ Commit: `feat(db): connect PostgreSQL through Liquibase`
 - the Spring Boot starters for data JPA and Liquibase, the PostgreSQL driver in `compile` scope, an empty master changelog in `src/main/resources/db/migration`;
 - `docker-compose.yml` with the `postgres` service only: pinned by digest, `DB_PORT` (#134), its own variables, the YAML anchor of the database password, the health-check timings of §9.3;
 - the driver's properties through Hikari: `lock_timeout`, `idle_in_transaction_session_timeout`, `logServerErrorDetail=false`; `SqlExceptionHelper` silenced; `open-in-view` off; `ddl-auto: validate`;
-- the database password joins the check of Task 3;
+- the check of Task 3 covers the database password as it is; a test shows a `dev-only-…` database password refused outside `dev`;
 - the test infrastructure: `@IntegrationTest`; one container per run, its image read from `docker-compose.yml`, started with `deadlock_timeout=100ms`; `lock_timeout` of one second in the test context; a mutable test clock; the extension that resets state after each test.
 
 **Rules:** design §6.6, §7.1, §7.2, §9.3, §10.2.
@@ -219,6 +224,7 @@ Commit: `feat(auth): deny by default and bound request bodies`
 - [ ] A `Content-Length` above 16 KB answers 413 `request.too_large`; exactly 16 KB passes.
 - [ ] A unit test of the wrapped stream: a chunked body fails at 16 KB plus one byte.
 - [ ] Health and the documentation paths are not refused: the check asserts only that none of them answers 401, since until Task 8 serves them a documentation path answers `request.not_found`, a code of phase 3. The response headers are those of §5.7.
+- [ ] `/actuator/health` answers 200 without a token, and its body holds only `status`: no `components`, no `details`.
 - [ ] The log holds no "Using generated security password".
 - [ ] FindSecBugs's findings so far are fixed, or suppressed in `spotbugs-exclude.xml` with their reason (§11.3).
 

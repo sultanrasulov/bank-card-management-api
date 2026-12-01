@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: bank-card-management-api
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+bank:
+  time-zone: Europe/Moscow
