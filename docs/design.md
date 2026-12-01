@@ -1357,7 +1357,7 @@ Every requirement of §1.1 has evidence: a test that carries its number, or a na
   - a tag names a number that §1.1 does not have, such as a typo;
   - a row of the table below names a number that §1.1 does not have;
   - a number has both a tagged test and a row below, so the row goes once a test exists;
-  - it finds no requirement row or no phase row at all, so a broken table cannot pass silently or switch the check off.
+  - it finds no requirement row or no phase row at all, or a phase whose state is neither `planned` nor `delivered`, so a broken table cannot pass silently or switch the check off.
 - R21 and R24 are proved by tests: the smoke test, which runs against the composed stack, carries `R21` and `smoke` (§9.4, §9.5); an ArchUnit rule that every package lies in the starter's set, and a file test that the tree holds no `README_*.md`, carry `R24`. The starter's files are not imported: its `README_*.md` notes, which the assignment asks to delete, never enter the repository, so the file test holds from phase 1, and its packages appear as code arrives in them.
 
 Requirements proved outside tests:
@@ -1549,3 +1549,4 @@ Each decision records why. A change to a decision the repository already holds u
 | 133 | Optional layers | *Changed* §11.1: the package-dependency rule treats a package without classes as an optional layer | It applies from phase 1 to every class that exists, while an empty package fails nothing; no rule passes by being empty |
 | 134 | Reviewer environment | *Changed* §9.3, §9.4, §9.6: host ports from `APP_PORT` and `DB_PORT` with defaults 8080 and 5432; `make run` checks the Compose version first; `lint` checks that every text file is stored with LF | A taken port, an old Compose or a CRLF checkout each gives a reader a plain message or a red check instead of a puzzle |
 | 135 | Problem extension members | *Changed* §4.1, §4.4: a problem+json document carries an extension member only when it applies; `errors` appears only with `request.invalid` | RFC 9457 defines extensions as optional members, and a client never meets `"errors": null` on a 401 |
+| 136 | Traceability states | *Changed* §12: the traceability test also fails on a phase whose state is neither `planned` nor `delivered` | Each phase's pull request writes its state by hand, and a misspelt state would switch the check off for that phase |
