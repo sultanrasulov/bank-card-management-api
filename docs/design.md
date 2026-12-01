@@ -598,7 +598,7 @@ ArchUnit checks every rule below on the production classes, in one test class in
 | Errors | No class in `entity` declares or throws a checked exception; every exception in `entity` extends `DomainException` | §2.7 |
 | State | A write-once field has exactly one writer; each `EventTime` is constructed only by its event method; fields in `entity` are written only by their own class; `version` has no writer | §2.5 |
 | Time | Outside `config`: no `now()` of `java.time`, no `Clock.systemUTC()`, `Clock.systemDefaultZone()` or `Clock.system(…)`, no `System.currentTimeMillis()`, no `ZoneId.systemDefault()` or `TimeZone.getDefault()`, and no `java.util.Date` or `java.util.Calendar`, which read the default zone unseen; a domain method takes at most one `Instant` | §2.6, §7.1 |
-| Conventions | Classes annotated `@RestController` live in `controller` and end in `Controller`; `@Service` classes live in `service` and end in `Service`; Spring Data repositories live in `repository` and end in `Repository`; public classes in `dto` end in `Request`, `Response` or `Mapper`, or are a `@Valid…` constraint annotation with its `…Validator`; a class that MapStruct generates for a `…Mapper` interface (`…MapperImpl`) is exempt, since its `@Generated` annotation has source retention and is not in the bytecode | §3.1 |
+| Conventions | Classes annotated `@RestController` live in `controller` and end in `Controller`, except the class in `exception` that implements Spring Boot's `ErrorController` (§3.3); `@Service` classes live in `service` and end in `Service`; Spring Data repositories live in `repository` and end in `Repository`; public classes in `dto` end in `Request`, `Response` or `Mapper`, or are a `@Valid…` constraint annotation with its `…Validator`; a class that MapStruct generates for a `…Mapper` interface (`…MapperImpl`) is exempt, since its `@Generated` annotation has source retention and is not in the bytecode | §3.1 |
 | Conventions | No field injection, no `System.out` or `System.err`, no `java.util.logging`, no `throw` of `Exception`, `RuntimeException` or `Throwable` themselves (ArchUnit's general coding rules) | Common practice |
 
 ## 4. HTTP API
@@ -614,7 +614,7 @@ ArchUnit checks every rule below on the production classes, in one test class in
 | Names | JSON properties in camelCase; enumerations as the upper-case names of §2 (`ACTIVE`, `EXPIRED`); identifiers as UUID strings |
 | Money | A decimal string: `"1500.00"`. A request gives it in the pattern `Money.PATTERN`, `^\d{1,17}(\.\d{1,2})?$` (`"1500"`, `"1500.5"`), the 17 integer digits being what `NUMERIC(19,2)` holds; a JSON number is rejected, so an amount has exactly one form. A response always gives two fraction digits. The currency is RUB (§2.2). A string reaches every client exactly, with no binary floating point on the way |
 | Dates and times | An expiry date is `"2030-11"`; an instant is ISO 8601 in UTC with `Z` |
-| Absent values | `null`, never an omitted property: a pending block request has `"decidedAt": null` |
+| Absent values | In a resource, `null`, never an omitted property: a pending block request has `"decidedAt": null`. A problem+json document carries an extension member only when it applies, as RFC 9457 describes: `errors` appears only with `request.invalid` (§4.4) |
 | Unknown properties | Rejected with 400, so a misspelled `"ammount"` is an error, not a silently dropped field |
 | Request size | A body is at most 16 KB, many times the largest request of §4.2; a larger one is 413 `request.too_large`. A filter checks `Content-Length` at once and wraps the input stream, so a chunked body stops at the limit and is never read whole. Jackson's `StreamReadConstraints` are set explicitly: strings of at most 1 KB, nesting of at most 10 levels. Tests send an oversized body both ways and a deeply nested one |
 | JSON settings | Every behavior of this table is set explicitly in the Jackson configuration, never left to a default: unknown properties fail, absent values are written as `null`, instants are written as ISO 8601 text, and a scalar is never coerced into another type (a number into a string field fails). Each has its own test |
@@ -726,58 +726,59 @@ Every error, from a controller, the filter chain or the container (§3.3), is on
 - `code` is the contract: stable, machine-readable, listed below. `detail` is for people and may change. Neither carries a stack trace, SQL, a class name or a card number; a 500 carries a generic `detail`, and the log holds the cause (§7).
 - `type` is `about:blank`: the status and `code` identify the problem, so the service needs no problem pages to host.
 - `requestId` repeats the response's `X-Request-Id` (#90), so an error read on its own, copied into a ticket or kept by a client that logs bodies, still leads to its log lines; for a 500, whose `detail` is generic, it is the only link to the cause. `instance` stays the request path.
-- A validation error has the code `request.invalid` and adds `errors`, one entry per broken field, parameter or header, each with the code of the broken rule: `"errors": [{ "field": "amount", "code": "money.invalid", "detail": "must be a decimal with at most two fraction digits" }]`. The table marks these codes "field".
+- A validation error has the code `request.invalid` and adds `errors`, which no other error carries, one entry per broken field, parameter or header, each with the code of the broken rule: `"errors": [{ "field": "amount", "code": "money.invalid", "detail": "must be a decimal with at most two fraction digits" }]`. The table marks these codes "field".
 - The categories of §2.7 map to statuses: invalid → 400, not found → 404, conflict → 409.
+- A response rendered by the `ErrorController` for `/error` (§3.3) keeps its status and takes its code from it: every 5xx is `internal`; a 4xx takes the code that answers that status by default, 400 `request.malformed`, 401 `auth.unauthenticated`, 403 `auth.forbidden`, 404 `request.not_found`, 405 `request.method_not_allowed`, 413 `request.too_large`; any other status keeps its value with the code `internal`.
 
-| Code | Status | When |
-|---|---|---|
-| `request.malformed` | 400 | The body is not JSON, a value has the wrong type (a JSON number for an amount included), or a property is unknown; each case has its own test |
-| `request.invalid` | 400 | A field, a parameter or a header breaks its rule or is missing; `errors` names each one |
-| `request.not_found` | 404 | No endpoint has this path |
-| `request.method_not_allowed` | 405 | The path exists, the method does not |
-| `request.not_acceptable` | 406 | The client accepts no JSON |
-| `request.unsupported_media_type` | 415 | The body is not `application/json` |
-| `request.too_large` | 413 | A request body above 16 KB, by its `Content-Length` or, for a chunked body, at the byte that crosses the limit |
-| `request.concurrent_modification` | 409 | Another request changed the same aggregate first (§2.8), or `uq_cards_idempotency_key` in a race of two issues with one key, or a lock not granted within `lock_timeout` or a deadlock (§6.4); all reach the handler as Spring's `ConcurrencyFailureException`; the request may be retried, and a repeated issue then returns the stored card |
-| `auth.invalid_credentials` | 401 | Login with an unknown username, a wrong password or a suspended user: one answer for all three |
-| `auth.unauthenticated` | 401 | No token, an invalid or expired token, a token issued before the user's password was last set (#80), or the token's user is suspended (#12) |
-| `auth.forbidden` | 403 | The caller's role has no access to the path |
-| `auth.wrong_current_password` | 400 | `PUT /me/password` with a current password that does not match. The token is valid and one field is wrong, so the answer is not a 401, which would tell the client its session is lost |
-| `auth.too_many_attempts` | 429 | Too many failed logins for one username from one address or from one address in all, or too many attempts to change one's own password from one address (#81); `Retry-After` gives the seconds to wait |
-| `transfer.same_card` | 400 | `SameCardTransfer` |
-| `transfer.non_positive_amount` | 400 | `NonPositiveTransferAmount`: an amount of zero |
-| `card.expiry_date_in_past` | 400 | An expiry date before the current month at issue |
-| `money.invalid` | 400, field | An amount not in `Money.PATTERN`: negative, too large, with more than two fraction digits or in another notation |
-| `username.invalid` | 400, field | A username that breaks the rules of `Username` |
-| `identifier.invalid` | 400, field | The nil UUID as an identifier in the body or the path, or as `Idempotency-Key`; a string that is no UUID at all is `request.malformed` |
-| `password.invalid` | 400, field | A password outside 8 to 72 bytes in UTF-8 |
-| `field.required` | 400, field | A required field, parameter or header is missing or `null` |
-| `field.out_of_range` | 400, field | `page` or `size` out of range, or a `sort` property not allowed for the list |
-| `card.not_found` | 404 | `CardNotFound`: absent, closed, or another cardholder's (#24) |
-| `user.not_found` | 404 | `UserNotFound` |
-| `transfer.not_found` | 404 | `TransferNotFound`: absent or another cardholder's |
-| `block_request.not_found` | 404 | `BlockRequestNotFound`: absent or another cardholder's |
-| `card.not_active` | 409 | `CardNotActive` |
-| `card.not_blocked` | 409 | `CardNotBlocked` |
-| `card.insufficient_funds` | 409 | `InsufficientFunds` |
-| `card.balance_limit_exceeded` | 409 | `BalanceLimitExceeded` |
-| `card.has_balance` | 409 | `CardHasBalance` |
-| `card.number_conflict` | 409 | Two issues drew the same card number at once: `uq_card_number_hashes_number_hash`; the request may be retried |
-| `user.cardholder_not_active` | 409 | `CardholderNotActive` |
-| `user.cardholder_not_customer` | 409 | `CardholderNotCustomer` |
-| `user.holds_cards` | 409 | `UserHoldsCards` |
-| `user.duplicate_username` | 409 | `DuplicateUsername`, or `uq_users_username` in a race |
-| `user.invalid_status_transition` | 409 | `InvalidUserStatusTransition` |
-| `user.last_active_admin` | 409 | `LastActiveAdmin` |
-| `user.self_modification` | 409 | `SelfModification` |
-| `block_request.pending_exists` | 409 | `PendingBlockRequestExists`, or `uq_card_block_requests_pending` in a race |
-| `block_request.already_decided` | 409 | `BlockRequestAlreadyDecided` |
-| `request.idempotency_key_reused` | 409 | `IdempotencyKeyReused`: the key was used for a different card issue or transfer; or `uq_transfers_idempotency_key` in a race |
-| `internal` | 500 | A defect: a broken time invariant (§2.7), an unknown constraint name, anything unexpected |
+| Code | Status | When | Phase |
+|---|---|---|---|
+| `request.malformed` | 400 | The body is not JSON, a value has the wrong type (a JSON number for an amount included), or a property is unknown; or the firewall rejects the URL, such as one with an encoded line break (`%0a`); each case has its own test | 1 |
+| `request.invalid` | 400 | A field, a parameter or a header breaks its rule or is missing; `errors` names each one | 3 |
+| `request.not_found` | 404 | No endpoint has this path | 3 |
+| `request.method_not_allowed` | 405 | The path exists, the method does not | 3 |
+| `request.not_acceptable` | 406 | The client accepts no JSON | 3 |
+| `request.unsupported_media_type` | 415 | The body is not `application/json` | 3 |
+| `request.too_large` | 413 | A request body above 16 KB, by its `Content-Length` or, for a chunked body, at the byte that crosses the limit | 1 |
+| `request.concurrent_modification` | 409 | Another request changed the same aggregate first (§2.8), or `uq_cards_idempotency_key` in a race of two issues with one key, or a lock not granted within `lock_timeout` or a deadlock (§6.4); all reach the handler as Spring's `ConcurrencyFailureException`; the request may be retried, and a repeated issue then returns the stored card | 4 |
+| `auth.invalid_credentials` | 401 | Login with an unknown username, a wrong password or a suspended user: one answer for all three | 3 |
+| `auth.unauthenticated` | 401 | No token, an invalid or expired token, a token issued before the user's password was last set (#80), or the token's user is suspended (#12) | 1 |
+| `auth.forbidden` | 403 | The caller's role has no access to the path | 3 |
+| `auth.wrong_current_password` | 400 | `PUT /me/password` with a current password that does not match. The token is valid and one field is wrong, so the answer is not a 401, which would tell the client its session is lost | 3 |
+| `auth.too_many_attempts` | 429 | Too many failed logins for one username from one address or from one address in all, or too many attempts to change one's own password from one address (#81); `Retry-After` gives the seconds to wait | 3 |
+| `transfer.same_card` | 400 | `SameCardTransfer` | 5 |
+| `transfer.non_positive_amount` | 400 | `NonPositiveTransferAmount`: an amount of zero | 5 |
+| `card.expiry_date_in_past` | 400 | An expiry date before the current month at issue | 4 |
+| `money.invalid` | 400, field | An amount not in `Money.PATTERN`: negative, too large, with more than two fraction digits or in another notation | 4 |
+| `username.invalid` | 400, field | A username that breaks the rules of `Username` | 3 |
+| `identifier.invalid` | 400, field | The nil UUID as an identifier in the body or the path, or as `Idempotency-Key`; a string that is no UUID at all is `request.malformed` | 3 |
+| `password.invalid` | 400, field | A password outside 8 to 72 bytes in UTF-8 | 3 |
+| `field.required` | 400, field | A required field, parameter or header is missing or `null` | 3 |
+| `field.out_of_range` | 400, field | `page` or `size` out of range, or a `sort` property not allowed for the list | 3 |
+| `card.not_found` | 404 | `CardNotFound`: absent, closed, or another cardholder's (#24) | 4 |
+| `user.not_found` | 404 | `UserNotFound` | 3 |
+| `transfer.not_found` | 404 | `TransferNotFound`: absent or another cardholder's | 5 |
+| `block_request.not_found` | 404 | `BlockRequestNotFound`: absent or another cardholder's | 6 |
+| `card.not_active` | 409 | `CardNotActive` | 4 |
+| `card.not_blocked` | 409 | `CardNotBlocked` | 4 |
+| `card.insufficient_funds` | 409 | `InsufficientFunds` | 5 |
+| `card.balance_limit_exceeded` | 409 | `BalanceLimitExceeded` | 5 |
+| `card.has_balance` | 409 | `CardHasBalance` | 4 |
+| `card.number_conflict` | 409 | Two issues drew the same card number at once: `uq_card_number_hashes_number_hash`; the request may be retried | 4 |
+| `user.cardholder_not_active` | 409 | `CardholderNotActive` | 4 |
+| `user.cardholder_not_customer` | 409 | `CardholderNotCustomer` | 4 |
+| `user.holds_cards` | 409 | `UserHoldsCards` | 4 |
+| `user.duplicate_username` | 409 | `DuplicateUsername`, or `uq_users_username` in a race | 3 |
+| `user.invalid_status_transition` | 409 | `InvalidUserStatusTransition` | 3 |
+| `user.last_active_admin` | 409 | `LastActiveAdmin` | 3 |
+| `user.self_modification` | 409 | `SelfModification` | 3 |
+| `block_request.pending_exists` | 409 | `PendingBlockRequestExists`, or `uq_card_block_requests_pending` in a race | 6 |
+| `block_request.already_decided` | 409 | `BlockRequestAlreadyDecided` | 6 |
+| `request.idempotency_key_reused` | 409 | `IdempotencyKeyReused`: the key was used for a different card issue or transfer; or `uq_transfers_idempotency_key` in a race | 4 |
+| `internal` | 500 | A defect: a broken time invariant (§2.7), an unknown constraint name, anything unexpected | 1 |
 
 **Unique violations.** One translator class in `exception` finds the constraint or index name for a `DataIntegrityViolationException`: it walks the cause chain to the driver's `PSQLException` and reads `getServerErrorMessage().getConstraint()`, the `n` field of the PostgreSQL error protocol, which is structured and independent of the server's language. Hibernate's `ConstraintViolationException.getConstraintName()` is only the fallback: Hibernate 6.6 and 7.4 parse it out of the message text with the English template `constraint "…"`, so a server with `lc_messages` in Russian yields `null`, and a race on a username would answer 500 instead of 409. The five names in the table above are the whole mapping; an unknown or missing name is a defect, answered 500 and logged.
 
-**The table is checked.** Every code, field codes included, has an integration test that provokes it and expects its status and `code`, tagged R15. One test reads this table and compares it with the codes the code base defines, in both directions, as §12 does for requirements, so a new error cannot ship without a row here.
+**Phase** is the phase of §11.2 whose tests first provoke the code. **The table is checked.** Every code, field codes included, has an integration test that provokes it, written in that phase, and expects its status and `code`, tagged R15. One test reads this table and compares it with the codes the code base defines, as §12 does for requirements: every code the code base defines has a row, and every row of a delivered phase (§11.2) has a code in the code base, so a new error cannot ship without a row here and the check grows with the phases.
 
 ## 5. Security
 
@@ -1157,7 +1158,7 @@ The `Dockerfile` builds the service in two stages:
 
   A clean clone gets the default; Compose reads `.env` for interpolation by itself, so a `POSTGRES_PASSWORD` set there changes both services at once. PostgreSQL thus sees no secret of the service, and the two passwords cannot differ.
 - **Health checks** of both services run every 5 seconds with a 3-second timeout, 30 retries and a 60-second start period, so `--wait` returns a few seconds after the stack is ready and a slow start in CI is not marked unhealthy.
-- **Ports** are published on `127.0.0.1` only, 8080 for the service and 5432 for PostgreSQL, so a development stack is not reachable from the network and an IDE can still run the service against the composed database.
+- **Ports** are published on `127.0.0.1` only, `${APP_PORT:-8080}` for the service and `${DB_PORT:-5432}` for PostgreSQL, so a reader whose port is taken sets another in the shell or in `.env`, the only places Compose interpolates from; so a development stack is not reachable from the network and an IDE can still run the service against the composed database.
 - **Hardening.** The service's container runs with `read_only: true`, a `tmpfs` on `/tmp`, `cap_drop: [ALL]` and `security_opt: [no-new-privileges:true]`.
 - **One image version.** The integration tests take their PostgreSQL image from `docker-compose.yml`: a test support class reads the `postgres` service's image with SnakeYAML, which Spring Boot already brings, and hands it to Testcontainers. The image is written in one place, so a Dependabot update of its digest is tested on that very image at once.
 - `docker compose up --build --wait` returns once both services are healthy, which the README, the smoke job and `make run` use.
@@ -1170,7 +1171,7 @@ The `Makefile` names every command a contributor or CI runs, so both run the sam
 |---|---|
 | `make verify` | `./mvnw verify`: formatting, compilation with Error Prone and NullAway, unit and integration tests, ArchUnit, coverage thresholds |
 | `make fmt` | Spotless apply |
-| `make run` | `docker compose up --build --wait` |
+| `make run` | `docker compose up --build --wait`, after checking that Docker Compose is 2.24 or later and saying so plainly if it is not |
 | `make down` | `docker compose down -v`, which also deletes the database volume |
 | `make smoke` | Starts the stack, runs the README's walkthrough, then the tests tagged `smoke` against it, and checks the exit code of a graceful stop |
 | `make requirement R=<n>` | The tests of one requirement (§12) |
@@ -1201,7 +1202,7 @@ The README gives the raw command next to each target it mentions, so a reader wi
 
 | Job | Runs |
 |---|---|
-| `lint` | `./mvnw -B -ntp spotless:check enforcer:enforce` and a compilation with Error Prone and NullAway; hadolint on the `Dockerfile`; actionlint and zizmor on the workflow; gitleaks over the whole history (`fetch-depth: 0`) |
+| `lint` | `./mvnw -B -ntp spotless:check enforcer:enforce` and a compilation with Error Prone and NullAway; `git ls-files --eol`, which must show every text file stored with LF; hadolint on the `Dockerfile`; actionlint and zizmor on the workflow; gitleaks over the whole history (`fetch-depth: 0`) |
 | `test` | `./mvnw -B -ntp verify`: unit and integration tests on Testcontainers, ArchUnit, Liquibase's `updateTestingRollback`, the specification comparison, the traceability test, SpotBugs with FindSecBugs and the JaCoCo thresholds. Test reports are uploaded when the job fails |
 | `smoke` | `make smoke`: the composed stack, the README's walkthrough, the tests tagged `smoke`, and a stop that must end with exit code 143 (§7.4). Trivy scans the built image and fails on a `HIGH` or `CRITICAL` vulnerability that has a fix (`--ignore-unfixed`), since one without a fix cannot be cured by the build. On failure the job prints the logs of both containers; it always ends with `docker compose down -v` |
 | `dependency-review` | On pull requests only: `actions/dependency-review-action` with `fail-on-severity: high`, the threshold of the image scan, so a pull request that brings a dependency with a known `HIGH` or `CRITICAL` vulnerability does not pass; it needs no more than `contents: read`
@@ -1305,7 +1306,7 @@ The design is complete before any code; the code arrives in phases, each a verti
 - **One branch per phase**, named by its kind and content (`feature/cards`), cut from `main`.
 - **The plan comes first.** The phase's first commit is its plan, `docs/superpowers/plans/<phase>.md`: the tasks in order, each with the tests that prove it and the requirements it serves.
 - **Test first.** Each behavior starts with a failing test that carries its requirement's tag (§12); the production code follows.
-- **ArchUnit rules arrive with their classes.** An ArchUnit rule whose classes do not exist yet fails by default (`failOnEmptyShould`), so each rule of §3.4 arrives with the phase that brings the classes it checks; no rule is switched off with `allowEmptyShould` to pass early.
+- **ArchUnit rules arrive with their classes.** An ArchUnit rule whose classes do not exist yet fails by default (`failOnEmptyShould`), so each rule of §3.4 arrives with the phase that brings the classes it checks; no rule is switched off with `allowEmptyShould` to pass early. The rule of package dependencies (§3.4) is the one that applies from phase 1: it treats a package without classes as an optional layer (`withOptionalLayers(true)`), so it checks every class that exists and fails on none that does not, which is not `allowEmptyShould`.
 - **Small commits** in Conventional Commits, each one building and passing on its own.
 - **The design stays true.** A decision that changes in a phase changes here in the same pull request, with a row in the decision log marked *Changed* for a reviewed section.
 - **What a phase adds to the API** reaches `docs/openapi.yaml` (`make openapi`, §8.3) and, where a reader would use it, the README's walkthrough (§9.5).
@@ -1316,13 +1317,13 @@ The design is complete before any code; the code arrives in phases, each a verti
 | # | Branch | Delivers | Requirements | State |
 |---|---|---|---|---|
 | 0 | `docs/design` | This document and `CLAUDE.md` | — | delivered |
-| 1 | `feature/walking-skeleton` | The build with every gate of §9.1; the `Dockerfile`, Compose, the `Makefile`, the CI workflow, Dependabot and pre-commit; an empty Liquibase changelog; `/actuator/health`; the filter chain with the public paths of §5.3 and everything else denied, 401 and 403 already as problem+json (#63), and Spring Boot's generated user switched off (`UserDetailsServiceAutoConfiguration` excluded), so no generated password is logged (§7.2); the error boundary with problem+json for the framework's errors and the `ErrorController`; the request context and logging of §7; configuration binding with its startup checks; the ArchUnit rules that already apply; the traceability test, the specification comparison and Swagger UI; a README that starts the stack and the smoke job that runs it | R15 (first codes), R17, R18, R19, R20, R21, R23 | planned |
+| 1 | `feature/walking-skeleton` | The build with every gate of §9.1; the `Dockerfile`, Compose, the `Makefile`, the CI workflow, Dependabot and pre-commit; an empty Liquibase changelog; `/actuator/health`; the filter chain with the public paths of §5.3 and everything else denied, 401 and 403 already as problem+json (#63), and Spring Boot's generated user switched off (`UserDetailsServiceAutoConfiguration` excluded), so no generated password is logged (§7.2); the error boundary with problem+json for the framework's errors and the `ErrorController`; the request context and logging of §7; configuration binding with its startup checks; the ArchUnit rules that already apply; the traceability test, the specification comparison and Swagger UI; a README that starts the stack and the smoke job that runs it | R15 (first codes), R17, R18, R19, R20, R21, R23, R24 | planned |
 | 2 | `feature/domain-model` | `User` and `Card` with their value objects, event times and errors; their mapping, the card number's cipher and keyed hash, and the migrations of `users`, `cards` and `card_number_hashes`; the domain's unit tests | R1, R2, R3, R16 (card number), R22 | planned |
 | 3 | `feature/auth-and-users` | Login, tokens and their checks, the roles and the paths `/me` and `/admin`, the bootstrap of the first admin, the throttle, the audit log; user management under `/admin/users` and the own password under `/me/password` | R4, R5, R7, R16 (passwords) | planned |
 | 4 | `feature/cards` | Issuing with its idempotency key, the admin's lists and actions, the cardholder's cards with search and pages, closing | R6, R8, R9, R12, R13, R14 | planned |
 | 5 | `feature/transfers` | `Transfer` and `FundsTransfer`, its migration, `POST /me/transfers` with its idempotency key and the receipt by id | R11 | planned |
 | 6 | `feature/block-requests` | `CardBlockRequest`, its migration, submitting, the admin's lists and decisions, the effects of blocking and closing a card on a pending request | R10 | planned |
-| 7 | `chore/final-review` | The starter's `README_*.md` files deleted and the file test of R24; the final README; a review of the whole design against the code | R24 | planned |
+| 7 | `chore/final-review` | The final README; a review of the whole design against the code | — | planned |
 
 R15 grows in every phase with that phase's codes: each code of §4.4 arrives with the phase that first answers it, together with its test. A phase's pull request sets its row to `delivered`, and the traceability test of §12 requires evidence only for the requirements of delivered phases.
 
@@ -1343,7 +1344,6 @@ R25 holds from the first push: the repository is public (§12).
 | 5 | The atomicity of a refused credit in the database, and two transfers under one key | §2.3, §4.2 |
 | 5 | The lock timeout and the deadlock, once a transfer first locks rows | §6.4, §10.3 |
 | 6 | The races of close against a block request and of two pending block requests | §2.3, §10.2 |
-| 7 | The file test that no `README_*.md` is left | §12 |
 | 7 | Every rule of §3.4 is in the build, since a rule left out by its phase fails nothing | §3.4, §11.1 |
 
 ## 12. Requirements traceability
@@ -1358,7 +1358,7 @@ Every requirement of §1.1 has evidence: a test that carries its number, or a na
   - a row of the table below names a number that §1.1 does not have;
   - a number has both a tagged test and a row below, so the row goes once a test exists;
   - it finds no requirement row or no phase row at all, so a broken table cannot pass silently or switch the check off.
-- R21 and R24 are proved by tests: the smoke test, which runs against the composed stack, carries `R21` and `smoke` (§9.4, §9.5); an ArchUnit rule that every package lies in the starter's set, and a file test that the tree holds no `README_*.md`, carry `R24`. The file test arrives in phase 7, when those files are deleted.
+- R21 and R24 are proved by tests: the smoke test, which runs against the composed stack, carries `R21` and `smoke` (§9.4, §9.5); an ArchUnit rule that every package lies in the starter's set, and a file test that the tree holds no `README_*.md`, carry `R24`. The starter's files are not imported: its `README_*.md` notes, which the assignment asks to delete, never enter the repository, so the file test holds from phase 1, and its packages appear as code arrives in them.
 
 Requirements proved outside tests:
 
@@ -1541,3 +1541,11 @@ Each decision records why. A change to a decision the repository already holds u
 | 125 | Phases | Seven phases after this one: the walking skeleton, the domain with its mapping, authentication and users, cards, transfers, block requests, a final review; each aggregate arrives with the phase that first uses it | Every phase lands on a pipeline that checks everything, the riskiest bet is tested before any endpoint depends on it, and each phase builds only on what is merged |
 | 126 | Phase workflow | A branch per phase; its plan as the first commit; tests first with their requirement tags; Conventional Commits; the design updated in the same pull request; merged with a merge commit after all CI jobs pass; the pull request marks its phase `delivered` in §11.2 | Each phase is reviewable on its own, the design never trails the code, and `main` shows one merge per phase |
 | 127 | Filters before the security chain | *Changed* §3.1: the request-context and request-size filters live in `security` with the other filters of the HTTP boundary; `config` registers them through `FilterRegistrationBean` before Spring Security's chain, for the `REQUEST` and `ERROR` dispatches | Every class has a package the dependency rules can check, and the filters that must see every request, error pages included, run before anything can refuse it |
+| 128 | Starter files | *Changed* §11.2, §11.3, §12: the starter's files are not imported; its `README_*.md` notes never enter the repository, R24 and its file test move to phase 1, and phase 7 deletes nothing | The repository is read once complete, and files that would exist only to be deleted show a reader nothing |
+| 129 | Error codes by phase | *Changed* §4.4: a Phase column names the phase that first provokes each code; every code the code base defines has a row, and every row of a delivered phase has a code | The check is green from phase 1 and grows with the phases, as traceability does (#55) |
+| 130 | Firewall rejections | *Changed* §4.4: a URL the firewall rejects answers 400 `request.malformed` | Without a code, the rejected request would reach the advice as an unknown error and answer 500 |
+| 131 | Codes of `/error` | *Changed* §4.4: a response rendered for `/error` keeps its status; a 5xx is `internal`, a 4xx takes the default code of its status, any other status keeps its value with `internal` | Every error outside Spring MVC still has a code, and its status stays the real one (#63) |
+| 132 | The error controller and the naming rule | *Changed* §3.4: the class in `exception` that implements Spring Boot's `ErrorController` is exempt from "`@RestController` lives in `controller`" | The error page belongs to the error boundary (§3.1), and the rule stays strict for every other controller |
+| 133 | Optional layers | *Changed* §11.1: the package-dependency rule treats a package without classes as an optional layer | It applies from phase 1 to every class that exists, while an empty package fails nothing; no rule passes by being empty |
+| 134 | Reviewer environment | *Changed* §9.3, §9.4, §9.6: host ports from `APP_PORT` and `DB_PORT` with defaults 8080 and 5432; `make run` checks the Compose version first; `lint` checks that every text file is stored with LF | A taken port, an old Compose or a CRLF checkout each gives a reader a plain message or a red check instead of a puzzle |
+| 135 | Problem extension members | *Changed* §4.1, §4.4: a problem+json document carries an extension member only when it applies; `errors` appears only with `request.invalid` | RFC 9457 defines extensions as optional members, and a client never meets `"errors": null` on a 401 |
