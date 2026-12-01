@@ -70,14 +70,14 @@ Commit: `chore(build): scaffold the build with its quality gates`
 **Rules:**
 - design §9.1 in full: the Spring Boot parent; the Enforcer rules of its table; Error Prone with NullAway in JSpecify mode on `@NullMarked` packages; `-Xlint:all,-processing -Werror`; Spotless with google-java-format; SpotBugs with FindSecBugs on `SECURITY` at the fixed level, with `spotbugs-exclude.xml` naming `SPRING_ENDPOINT` and `CRLF_INJECTION_LOGS` with their reasons; Surefire for `*Test` and Failsafe for `*IT`, both excluding the tag `smoke`; the three JaCoCo rules of §10.4; `project.build.outputTimestamp`;
 - `.gitattributes` as design §9.5 gives it;
-- the ArchUnit rules of §3.4 whose classes exist: every class in the root package or a starter package, the root holding only the application class (R24); the package dependencies of §3.1 with optional layers (#133); no cycles; `@Value` and `@ConfigurationProperties` only in `config`; `@Transactional` only in `service`; the time rule; the general coding rules;
+- the ArchUnit rules of §3.4 whose classes exist: every class in the root package or a starter package, the root holding only the application class (R24); the package dependencies of §3.1 with optional layers (#133); `@Value` and `@ConfigurationProperties` only in `config`; `@Transactional` only in `service`; the time rule; the general coding rules on standard streams, `java.util.logging` and generic exceptions. The rule against cycles checks slices of sub-packages, and the rule against field injection checks fields; the application class gives neither, so both arrive in Task 3 with the first classes of `config` (§11.1);
 - the file test: the tree holds no `README_*.md` (R24, #128).
 
-**Provides:** `make verify`, `make fmt`; `ArchitectureTest`, to which each later task adds the rules its classes bring.
+**Provides:** `make verify`, `make fmt`; `ArchitectureTest`, to which each later task adds the rules its classes bring; the property `test.excludedGroups`, which `make smoke` clears (Task 10).
 
 **Done when:**
 - [ ] `make verify` passes.
-- [ ] Each deliberate, uncommitted violation fails the build with a message that names it: a Lombok dependency, `Instant.now()` outside `config`, a possible `null` dereference, field injection, `@Value` outside `config`, a javac warning.
+- [ ] Each deliberate, uncommitted violation fails the build with a message that names it: a Lombok dependency, `Instant.now()` outside `config`, a possible `null` dereference, `@Value` outside `config`, a javac warning.
 - [ ] It is known whether `dependencyConvergence` passes quietly under the parent; if it does not, `requireUpperBoundDeps` takes its place and the design records it (§11.3).
 
 **Known pitfalls (verified):**
@@ -118,13 +118,15 @@ Commit: `feat(config): bind settings and refuse development secrets`
 
 **Rules:**
 - design §7.1 and #56;
-- the check is general: it covers every secret the table of §7.1 lists as it arrives, starting with the database password in Task 4.
+- the check is general: it covers every secret the table of §7.1 lists as it arrives, starting with the database password in Task 4;
+- the ArchUnit rules against cycles between packages and against field injection, which the first classes of `config` give something to check (Task 1).
 
 **Provides:** the `Clock` bean every later task reads time from; the secret type and the check, to which each later secret is added.
 
 **Done when:**
 - [ ] Tests on `ApplicationContextRunner`: a `dev-only-…` secret stops the start without a profile and passes in `dev`; an unknown time zone stops the start; several wrong settings are reported in one failure.
 - [ ] The secret type's `toString()` shows no part of its value.
+- [ ] A deliberate, uncommitted field injection fails the build with a message that names it.
 
 ---
 
@@ -241,7 +243,7 @@ Commit: `feat(api): publish the OpenAPI specification`
 - [ ] Swagger UI opens without a token, and all five documentation paths answer 200.
 
 **Known pitfalls (verified):**
-- A springdoc minor line is built on one Spring Boot minor.
+- springdoc's versions do not follow Boot's minor lines, and a patch release can move to a newer Boot minor. Take the latest release whose parent POM names the Boot minor of `pom.xml`.
 
 ---
 
@@ -286,6 +288,9 @@ Commit: `docs(readme): add the run guide and the smoke run`
 **Done when:**
 - [ ] `make smoke` starts the stack, runs the walkthrough and the smoke tests, stops the service with exit code 143, prints the logs on failure and ends with `docker compose down -v`.
 
+**Known pitfalls (verified):**
+- `excludedGroups` written in the plugin configuration is not overridden by `-DexcludedGroups=`: with `-Dgroups=smoke` no test runs and the build passes. The excluded tag therefore goes through the property `test.excludedGroups` (Task 1), which `make smoke` clears, and the smoke run sets `-DfailIfNoTests=true`, so a run that finds no smoke test fails.
+
 ---
 
 ### Task 11: CI and automation
@@ -302,6 +307,8 @@ Commit: `ci(repo): add the workflow, Dependabot and pre-commit`
 
 **Known pitfalls (verified):**
 - CodeQL's default setup and a CodeQL workflow cannot run side by side; the workflow has no CodeQL job.
+- Spring Boot 4.2 is released, while the design builds on 4.1.x (§9.1): a grouped minor update of the Maven ecosystem would carry the parent to 4.2 with everything else. `dependabot.yml` ignores the parent's minor updates, as it ignores PostgreSQL majors, so moving to the next Boot minor stays one decision; a row marked *Changed* for #117 records it, and corrects the reason of #3, which calls 4.1 the current line and the one springdoc is built on.
+- springdoc's versions do not follow Boot's minor lines: a springdoc patch release has moved to a newer Boot minor, so no update type in `ignore` keeps it on the parent's minor. springdoc is left out of the group (`exclude-patterns`) and arrives in a pull request of its own, which the CI jobs test and which waits when it is built on a newer Boot minor.
 
 ---
 

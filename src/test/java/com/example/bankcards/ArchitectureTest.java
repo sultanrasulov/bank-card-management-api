@@ -1,0 +1,199 @@
+package com.example.bankcards;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
+import static com.tngtech.archunit.library.GeneralCodingRules.NO_CLASSES_SHOULD_ACCESS_STANDARD_STREAMS;
+import static com.tngtech.archunit.library.GeneralCodingRules.NO_CLASSES_SHOULD_THROW_GENERIC_EXCEPTIONS;
+import static com.tngtech.archunit.library.GeneralCodingRules.NO_CLASSES_SHOULD_USE_JAVA_UTIL_LOGGING;
+
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.AccessTarget.CodeUnitAccessTarget;
+import com.tngtech.archunit.core.domain.JavaAccess;
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import java.time.Clock;
+import java.time.ZoneId;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+import java.util.TimeZone;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+class ArchitectureTest {
+
+  private static final String ROOT = "com.example.bankcards";
+  private static final String CONFIG = ROOT + ".config";
+  private static final String CONTROLLER = ROOT + ".controller";
+  private static final String DTO = ROOT + ".dto";
+  private static final String ENTITY = ROOT + ".entity";
+  private static final String EXCEPTION = ROOT + ".exception";
+  private static final String REPOSITORY = ROOT + ".repository";
+  private static final String SECURITY = ROOT + ".security";
+  private static final String SERVICE = ROOT + ".service";
+  private static final String UTIL = ROOT + ".util";
+
+  private static final JavaClasses CLASSES =
+      new ClassFileImporter()
+          .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+          .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_PACKAGE_INFOS)
+          .importPackages(ROOT);
+
+  private static final DescribedPredicate<JavaAccess<?>> READS_THE_SYSTEM_CLOCK_OR_ZONE =
+      DescribedPredicate.describe(
+          "a read of the system clock or the default zone",
+          access ->
+              access.getTarget() instanceof CodeUnitAccessTarget target
+                  && readsTheSystemClockOrZone(target));
+
+  @Test
+  @Tag("R24")
+  void everyClassLiesInTheStarterPackages() {
+    classes()
+        .should()
+        .resideInAnyPackage(
+            ROOT, CONFIG, CONTROLLER, DTO, ENTITY, EXCEPTION, REPOSITORY, SECURITY, SERVICE, UTIL)
+        .check(CLASSES);
+  }
+
+  @Test
+  @Tag("R24")
+  void rootPackageHoldsOnlyTheApplicationClass() {
+    classes()
+        .that()
+        .resideInAPackage(ROOT)
+        .should()
+        .beAnnotatedWith(SpringBootApplication.class)
+        .check(CLASSES);
+  }
+
+  @Test
+  void packagesDependOnlyAsTheirRolesAllow() {
+    layeredArchitecture()
+        .consideringOnlyDependenciesInLayers()
+        // A package without classes yet is a layer still to come, not a broken rule.
+        .withOptionalLayers(true)
+        .layer("application")
+        .definedBy(ROOT)
+        .layer("config")
+        .definedBy(CONFIG)
+        .layer("controller")
+        .definedBy(CONTROLLER)
+        .layer("dto")
+        .definedBy(DTO)
+        .layer("entity")
+        .definedBy(ENTITY)
+        .layer("exception")
+        .definedBy(EXCEPTION)
+        .layer("repository")
+        .definedBy(REPOSITORY)
+        .layer("security")
+        .definedBy(SECURITY)
+        .layer("service")
+        .definedBy(SERVICE)
+        .layer("util")
+        .definedBy(UTIL)
+        .whereLayer("application")
+        .mayNotAccessAnyLayer()
+        .whereLayer("entity")
+        .mayNotAccessAnyLayer()
+        .whereLayer("util")
+        .mayNotAccessAnyLayer()
+        .whereLayer("service")
+        .mayOnlyAccessLayers("entity", "repository", "util")
+        .whereLayer("repository")
+        .mayOnlyAccessLayers("entity", "util")
+        .whereLayer("controller")
+        .mayOnlyAccessLayers("service", "dto", "entity", "security")
+        .whereLayer("dto")
+        .mayOnlyAccessLayers("entity", "service")
+        .whereLayer("security")
+        .mayOnlyAccessLayers("entity", "repository")
+        .whereLayer("exception")
+        .mayOnlyAccessLayers("entity")
+        .check(CLASSES);
+  }
+
+  @Test
+  void onlyConfigReadsProperties() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackage(CONFIG)
+        .should()
+        .dependOnClassesThat()
+        .belongToAnyOf(Value.class, ConfigurationProperties.class)
+        .because("configuration reaches the code as constructor arguments")
+        .check(CLASSES);
+  }
+
+  @Test
+  void onlyServicesAreTransactional() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackage(SERVICE)
+        .should()
+        .dependOnClassesThat()
+        .haveFullyQualifiedName("org.springframework.transaction.annotation.Transactional")
+        .orShould()
+        .dependOnClassesThat()
+        .haveFullyQualifiedName("jakarta.transaction.Transactional")
+        .because("a public service method is the transaction boundary")
+        .check(CLASSES);
+  }
+
+  @Test
+  void onlyConfigReadsTheSystemClockOrZone() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackage(CONFIG)
+        .should()
+        .accessTargetWhere(READS_THE_SYSTEM_CLOCK_OR_ZONE)
+        .orShould()
+        .dependOnClassesThat()
+        .areAssignableTo(Date.class)
+        .orShould()
+        .dependOnClassesThat()
+        .areAssignableTo(Calendar.class)
+        .because("time comes only from the Clock bean, so tests control it")
+        .check(CLASSES);
+  }
+
+  @Test
+  void noStandardStreams() {
+    NO_CLASSES_SHOULD_ACCESS_STANDARD_STREAMS.check(CLASSES);
+  }
+
+  @Test
+  void noJavaUtilLogging() {
+    NO_CLASSES_SHOULD_USE_JAVA_UTIL_LOGGING.check(CLASSES);
+  }
+
+  @Test
+  void noGenericExceptions() {
+    NO_CLASSES_SHOULD_THROW_GENERIC_EXCEPTIONS.check(CLASSES);
+  }
+
+  private static boolean readsTheSystemClockOrZone(CodeUnitAccessTarget target) {
+    JavaClass owner = target.getOwner();
+    String name = target.getName();
+    List<JavaClass> parameters = target.getRawParameterTypes();
+    // now(Clock) reads the given clock; every other now() reads the system clock.
+    boolean nowWithoutClock =
+        name.equals("now")
+            && owner.getPackageName().equals("java.time")
+            && !(parameters.size() == 1 && parameters.get(0).isEquivalentTo(Clock.class));
+    return nowWithoutClock
+        || (owner.isEquivalentTo(Clock.class)
+            && Set.of("systemUTC", "systemDefaultZone", "system").contains(name))
+        || (owner.isEquivalentTo(System.class) && name.equals("currentTimeMillis"))
+        || (owner.isEquivalentTo(ZoneId.class) && name.equals("systemDefault"))
+        || (owner.isEquivalentTo(TimeZone.class) && name.equals("getDefault"));
+  }
+}

@@ -5,7 +5,7 @@ A REST backend for bank cards: admins issue and manage cards and users, cardhold
 The approved design is `docs/design.md`. Read the relevant section before changing behavior. It is referenced, not imported, because of its size.
 How to run, call and develop the service is in `README.md`; keep it true when a command, an endpoint or an output it shows changes. Its walkthrough is executed by CI (design §9.5).
 Approach: Domain-Driven Design, kept pragmatic inside the starter's packages. See "Domain modeling".
-Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact version lives in one file only: `pom.xml`, the `Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml` or `.pre-commit-config.yaml`. Never repeat a version anywhere else, including here and in plans.
+Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact version lives in one file only: `pom.xml`, `.mvn/wrapper/maven-wrapper.properties` (Maven itself; the Enforcer's `requireMavenVersion` repeats it as a floor), the `Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml` or `.pre-commit-config.yaml`. Never repeat a version anywhere else, including here and in plans.
 - HTTP: Spring Web MVC. JSON: the Jackson 3 of Spring Boot 4, every behavior configured explicitly (design §4.1).
 - Security: Spring Security with the OAuth2 Resource Server (Nimbus) for JWT, HS256 (design §5.2).
 - Persistence: Spring Data JPA on Hibernate 7, the PostgreSQL driver in `compile` scope; Liquibase YAML changelogs in `src/main/resources/db/migration`.
@@ -113,12 +113,12 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - `spring-boot-starter-web` is deprecated in favor of `spring-boot-starter-webmvc`, and Liquibase runs only with `spring-boot-starter-liquibase`, which brings its auto-configuration; `liquibase-core` alone migrates nothing.
 - Testcontainers 2 renamed its modules: `org.testcontainers:testcontainers-postgresql` and `testcontainers-junit-jupiter`.
 - Jackson 3 moved databind to `tools.jackson.*`; its annotations stay in `com.fasterxml.jackson.annotation`.
-- A springdoc minor line is built on one Spring Boot minor; a springdoc update built on a newer Boot minor waits for that Boot update. Check it before merging a Dependabot pull request.
+- springdoc's versions do not follow Boot's minor lines: even a patch release can be built on a newer Boot minor. Before merging a springdoc update, read the Boot version its parent POM names; one built on a newer Boot minor waits for that Boot update.
 - ArchUnit bans `java.util.Date`: issue tokens through Spring Security's `JwtEncoder` and `JwtClaimsSet` (`Instant`), never Nimbus's own `JWTClaimsSet` (`Date`).
 - `archunit-junit5` is built for JUnit Platform 1.x; Spring Boot 4.1 brings JUnit 6. Use `com.tngtech.archunit:archunit` and call `rule.check(classes)` from Jupiter tests (design §9.1).
 - An ArchUnit rule that finds no class fails (`failOnEmptyShould`). Add a rule with its first classes (design §11.1).
 - Spring Framework 7 depends on `commons-logging` directly. Never ban it in the Enforcer.
-- `-Xlint:all -Werror` on JDK 21 includes `this-escape`: a JPA entity, never `final`, must not call an overridable method from a constructor.
+- `-Xlint:all -Werror` on JDK 21 includes `this-escape` and `serial`: a JPA entity, never `final`, must not call an overridable method from a constructor, and every exception declares `serialVersionUID` and holds only fields of serializable types.
 - MapStruct's `@Generated` has source retention, so ArchUnit sees `…MapperImpl` without it; the naming rule exempts those classes by name (design §3.4).
 - BCrypt reads 72 bytes: `encode` throws above them, and `matches` compares only the first 72. Validate passwords as 8 to 72 bytes in UTF-8, at login too (design §4.1).
 - `DaoAuthenticationProvider` checks a disabled user before the password. The status check belongs in the post-authentication checks (design §5.1).

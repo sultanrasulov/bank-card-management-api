@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter
+    xmlns="https://github.com/spotbugs/filter/3.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="https://github.com/spotbugs/filter/3.0.0 https://raw.githubusercontent.com/spotbugs/spotbugs/master/spotbugs/etc/findbugsfilter.xsd">
+
+  <!-- Only security defects: formatting, nullness and design are checked by the compiler and ArchUnit. -->
+  <Match>
+    <Not>
+      <Bug category="SECURITY"/>
+    </Not>
+  </Match>
+
+  <!-- A hint for an auditor that marks every controller method as an entry point; it names no defect. -->
+  <Match>
+    <Bug pattern="SPRING_ENDPOINT"/>
+  </Match>
+
+  <!--
+    The values logged are ids, addresses, codes and the request path, and the firewall rejects a path
+    with an encoded line break before anything logs it, so no logged value can split a line.
+  -->
+  <Match>
+    <Bug pattern="CRLF_INJECTION_LOGS"/>
+  </Match>
+</FindBugsFilter>
