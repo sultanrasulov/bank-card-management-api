@@ -342,3 +342,23 @@ Commit: `docs(design): mark the walking skeleton delivered`
 **Done when:**
 - [ ] `make verify` passes with phase 1 delivered.
 - [ ] The pull request is green and merged with a merge commit.
+
+---
+
+## Carried to later phases
+
+Found while building phase 1 and owned by a later plan, which takes each line over.
+
+**Phase 2**
+- Two invalid `bank.*` settings, the card keys among them, fail the start once with both named: the binder stops at the first conversion failure, so the report comes from Bean Validation and the guard (Task 3).
+
+**Phase 3**
+- The first endpoint that reads a body: a chunked body above 16 KB, sent end to end, answers 413 `request.too_large` (design §4.1, "both ways").
+- Jackson's `StreamReadConstraints` (strings of 1 KB, nesting of 10) with the deep-nesting test (design §4.1); the settings for reading JSON arrive with the first body (Task 6).
+- Login answers every `AuthenticationException` it raises, `BadCredentialsException` and the `DisabledException` of the post-authentication checks, with `auth.invalid_credentials`, one answer for the three failures of #71, tested together; the advice's own `AuthenticationException` handler would answer `auth.unauthenticated`. Whether that 401 carries a challenge is a design row: RFC 9110 §15.5.2 requires `WWW-Authenticate` on every 401.
+- A design row decides whether a 401 for a presented but invalid token carries `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750 §3.1); today every 401 carries the bare challenge (#63).
+- springdoc adds the advice's `@ExceptionHandler` responses to every operation unless `springdoc.override-with-generic-response` is off, while design §8.2 adds them by one rule in an `OperationCustomizer`.
+- springdoc writes a response as `*/*` unless the controller declares what it produces or `springdoc.default-produces-media-type` is set; successes are `application/json`, errors `application/problem+json` (design §4.1).
+- Login overrides the global `bearerAuth` requirement with an empty one (design §8.2), and `OpenApiIT` checks it.
+- `make smoke` starts with `docker compose down -v`: the walkthrough registers a user, so a stack left by `make run` would fail a second run, and `make smoke` removes the data at its end anyway.
+- The README's run from an IDE also loads the secrets of `.env.example`.

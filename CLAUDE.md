@@ -16,13 +16,13 @@ Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact versi
 - Logging: SLF4J with Spring Boot's structured logging, Elastic Common Schema outside the `dev` profile.
 
 ## Commands
-- `docker compose up --build --wait` (or `make run`): the full stack, as a reviewer runs it. `make down` stops it and deletes the database volume.
+- `docker compose up --build --wait` (or `make run`, which first checks for Compose 2.24): the full stack, as a reviewer runs it, on `localhost:8080` and `localhost:5432`. `APP_PORT` and `DB_PORT`, set in the shell or in `.env`, move the host ports; the walkthrough and `make smoke` read `APP_PORT` from the shell only. `make down` stops the stack and deletes the database volume.
 - `make verify` (`./mvnw verify`): formatting, compilation with Error Prone and NullAway, unit and integration tests, ArchUnit, SpotBugs with FindSecBugs, coverage thresholds. Integration tests need Docker running.
 - `./mvnw test`: unit tests only, without Docker.
 - One test: `./mvnw test -Dtest='CardTest#closeFailsWhenTheBalanceIsNotZero'`; one integration test: `./mvnw verify -Dit.test='CardIssueIT' -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true`, since the coverage thresholds fail on a subset of the tests.
 - `make requirement R=R11`: every test of one requirement (design §12).
-- `make smoke`: the composed stack, the README's walkthrough, the tests tagged `smoke`, and a graceful stop.
-- `make fmt`: Spotless apply. `make openapi`: regenerates `docs/openapi.yaml`. `make mutation`: PIT on `entity`, a report.
+- `make smoke`: the composed stack, the README's walkthrough, the tests tagged `smoke`, and a graceful stop with exit code 143; it ends by removing the stack and its data.
+- `make fmt`: Spotless apply. `make openapi`: regenerates `docs/openapi.yaml`. `make mutation` (from phase 2, with `entity`): PIT on `entity`, a report.
 - `pre-commit install --hook-type pre-commit --hook-type commit-msg` once per clone: every commit then runs `.pre-commit-config.yaml` (basic checks, gitleaks, hadolint, Conventional Commits, `spotless:check`).
 
 ## Architecture
