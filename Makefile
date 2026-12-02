@@ -20,6 +20,8 @@ down:
 # and a graceful stop, whose exit code must be 143. On a failure it prints the logs of both
 # services; it always ends with the stack and its data removed. A run that finds no smoke test
 # fails.
+# A Compose project of its own: the run never reuses, nor removes, the stack of make run.
+smoke: export COMPOSE_PROJECT_NAME = bank-card-management-api-smoke
 smoke: check-compose
 	@trap 'status=$$?; if [ $$status -ne 0 ]; then docker compose logs --no-color; fi; docker compose down -v; exit $$status' EXIT; \
 	set -eu; \

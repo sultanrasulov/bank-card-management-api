@@ -94,7 +94,7 @@ or `make down`. It stops the stack and deletes the database volume, so the next 
 | `make fmt` (`./mvnw spotless:apply`) | Formats the code |
 | `make openapi` | Regenerates `docs/openapi.yaml` from the running code |
 | `make requirement R=R15` | Every test of one requirement |
-| `make smoke` | The composed stack, the walkthrough above, the smoke tests and a graceful stop; it ends by removing the stack and its data |
+| `make smoke` | The composed stack, the walkthrough above, the smoke tests and a graceful stop, in a Compose project of its own; it ends by removing that stack and its data, and leaves the stack of `make run` alone. While another stack holds the ports, give it others: `APP_PORT=18080 DB_PORT=15432 make smoke` |
 
 To run the service from an IDE against the composed database, start PostgreSQL alone and give the service the profile and the password:
 

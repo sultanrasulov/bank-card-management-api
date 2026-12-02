@@ -360,5 +360,5 @@ Found while building phase 1 and owned by a later plan, which takes each line ov
 - springdoc adds the advice's `@ExceptionHandler` responses to every operation unless `springdoc.override-with-generic-response` is off, while design §8.2 adds them by one rule in an `OperationCustomizer`.
 - springdoc writes a response as `*/*` unless the controller declares what it produces or `springdoc.default-produces-media-type` is set; successes are `application/json`, errors `application/problem+json` (design §4.1).
 - Login overrides the global `bearerAuth` requirement with an empty one (design §8.2), and `OpenApiIT` checks it.
-- `make smoke` starts with `docker compose down -v`: the walkthrough registers a user, so a stack left by `make run` would fail a second run, and `make smoke` removes the data at its end anyway.
+- `make smoke` starts with `docker compose down -v`: the walkthrough registers a user, so a smoke stack left by an interrupted run would fail the next one, and `make smoke` removes the data at its end anyway.
 - The README's run from an IDE also loads the secrets of `.env.example`.
