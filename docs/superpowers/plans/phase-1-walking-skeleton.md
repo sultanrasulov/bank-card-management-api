@@ -56,7 +56,7 @@ These failure modes are implied by the spec but not named in it. Each is covered
 4. An incoming `X-Request-Id`, even with a line break or 10 KB long, reaches neither the response nor the log (Task 5).
 5. An error document holds no member whose value is `null`: a 401 or a 500 has no `"errors": null` (Task 6).
 
-Also covered: a taken host port and an old Compose (Task 9), a CRLF checkout (Task 11), a slow first pull of the images through `--wait-timeout` (Tasks 9 and 10). A `SIGTERM` in the middle of a request cannot be held in phase 1, since no request of the image can be made to wait; the exit code of a clean stop is checked in Tasks 9 and 10, and the held request belongs to phase 5, whose transfers wait on row locks.
+Also covered: a taken host port and an old Compose (Task 9), a CRLF checkout (Task 11), a slow first pull or build: Compose's `--wait` starts timing only once the containers run, and the health checks' start period and retries bound that wait, so no `--wait-timeout` is set (Tasks 9 and 10). A `SIGTERM` in the middle of a request cannot be held in phase 1, since no request of the image can be made to wait; the exit code of a clean stop is checked in Tasks 9 and 10, and the held request belongs to phase 5, whose transfers wait on row locks.
 
 ---
 

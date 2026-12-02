@@ -22,5 +22,42 @@ services:
       retries: 30
       start_period: 60s
 
+  app:
+    build:
+      context: .
+      args:
+        # make run passes the commit; a plain docker compose up labels the image "unknown".
+        REVISION: ${REVISION:-unknown}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # The committed development values first, then the developer's own, which may be absent.
+    env_file:
+      - path: .env.example
+      - path: .env
+        required: false
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/bank
+      SPRING_DATASOURCE_PASSWORD: *db-password
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 60s
+    # More than the 20-second shutdown phase, so Docker never kills a service still finishing
+    # its requests.
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   postgres-data:

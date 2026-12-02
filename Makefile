@@ -1,4 +1,4 @@
-.PHONY: verify fmt openapi requirement
+.PHONY: verify fmt openapi requirement run down check-compose
 
 # Formatting, compilation with Error Prone and NullAway, unit and integration tests, ArchUnit,
 # SpotBugs with FindSecBugs, coverage thresholds.
@@ -7,6 +7,26 @@ verify:
 
 fmt:
 	./mvnw spotless:apply
+
+# The whole stack, as a reviewer runs it; returns once both services are healthy.
+run: check-compose
+	REVISION=$$(git rev-parse HEAD 2>/dev/null || echo unknown) docker compose up --build --wait
+
+# Stops the stack and deletes the database volume.
+down:
+	docker compose down -v
+
+# The optional .env of docker-compose.yml needs Compose 2.24 or later. COMPOSE_VERSION may be set
+# to check another version.
+COMPOSE_VERSION ?= $(shell docker compose version --short 2>/dev/null)
+check-compose:
+	@version='$(patsubst v%,%,$(COMPOSE_VERSION))'; \
+	major=$${version%%.*}; rest=$${version#*.}; minor=$${rest%%.*}; \
+	case "$$major.$$minor" in *[!0-9.]*|.*|*.) major=0; minor=0 ;; esac; \
+	if [ "$$major" -lt 2 ] || { [ "$$major" -eq 2 ] && [ "$$minor" -lt 24 ]; }; then \
+		echo "Docker Compose 2.24 or later is required; found '$${version:-none}'. Update Docker or Docker Compose." >&2; \
+		exit 1; \
+	fi
 
 # Replaces docs/openapi.yaml with the specification the service serves, so a change of the API and
 # of its committed specification arrive in one commit.
