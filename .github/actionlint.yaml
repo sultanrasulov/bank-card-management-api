@@ -1,0 +1,5 @@
+# The actionlint release that ci.yml pins predates GitHub's ubuntu-26.04 runner and would call its
+# label unknown; remove this file once a release knows it.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

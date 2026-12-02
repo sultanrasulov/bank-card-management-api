@@ -1,0 +1,62 @@
+package com.example.bankcards.exception;
+
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+
+/**
+ * The catalog of error codes: the stable code a client reads, the status it answers, and the detail
+ * written for people. A detail is written from its code, never from an exception's message, which
+ * may quote a value the client sent.
+ */
+public enum ErrorCode {
+  REQUEST_MALFORMED("request.malformed", HttpStatus.BAD_REQUEST, "The request could not be read"),
+  REQUEST_NOT_FOUND("request.not_found", HttpStatus.NOT_FOUND, "No endpoint has this path"),
+  REQUEST_METHOD_NOT_ALLOWED(
+      "request.method_not_allowed",
+      HttpStatus.METHOD_NOT_ALLOWED,
+      "This path does not accept the request's method"),
+  REQUEST_TOO_LARGE(
+      "request.too_large", HttpStatus.CONTENT_TOO_LARGE, "The request body is too large"),
+  AUTH_UNAUTHENTICATED(
+      "auth.unauthenticated", HttpStatus.UNAUTHORIZED, "A valid access token is required"),
+  AUTH_FORBIDDEN("auth.forbidden", HttpStatus.FORBIDDEN, "The caller's role has no access here"),
+  INTERNAL("internal", HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
+
+  // The code that answers a status when nothing more is known about the error, as on the
+  // container's error page.
+  private static final Map<Integer, ErrorCode> BY_STATUS =
+      Map.of(
+          400, REQUEST_MALFORMED,
+          401, AUTH_UNAUTHENTICATED,
+          403, AUTH_FORBIDDEN,
+          404, REQUEST_NOT_FOUND,
+          405, REQUEST_METHOD_NOT_ALLOWED,
+          413, REQUEST_TOO_LARGE);
+
+  private final String code;
+  private final HttpStatus status;
+  private final String detail;
+
+  ErrorCode(String code, HttpStatus status, String detail) {
+    this.code = code;
+    this.status = status;
+    this.detail = detail;
+  }
+
+  /** The default code of a status; a 5xx or a status without a default is {@link #INTERNAL}. */
+  static ErrorCode forStatus(int status) {
+    return BY_STATUS.getOrDefault(status, INTERNAL);
+  }
+
+  public String code() {
+    return code;
+  }
+
+  HttpStatus status() {
+    return status;
+  }
+
+  String detail() {
+    return detail;
+  }
+}

@@ -1,0 +1,7 @@
+# An allow-list: only what is named here enters the build context, so a new local file, a .env,
+# a key or an IDE folder never reaches an image layer.
+*
+!mvnw
+!.mvn/
+!pom.xml
+!src/main/

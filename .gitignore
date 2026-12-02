@@ -1,0 +1,11 @@
+# Build output
+target/
+
+# Local secrets
+.env
+
+# IDEs and operating systems
+.idea/
+*.iml
+.vscode/
+.DS_Store

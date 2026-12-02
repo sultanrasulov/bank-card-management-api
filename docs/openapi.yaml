@@ -1,0 +1,74 @@
+openapi: 3.1.0
+info:
+  description: "Bank cards, transfers between a cardholder's own cards, and requests\
+    \ to block a card. Errors are RFC 9457 problem+json documents."
+  title: Bank Card Management API
+  version: v1
+servers:
+- url: /
+security:
+- bearerAuth: []
+paths: {}
+components:
+  schemas:
+    Problem:
+      type: object
+      description: "An error, as RFC 9457 defines it"
+      properties:
+        code:
+          type: string
+          description: "The stable, machine-readable code of the error"
+          x-extensible-enum:
+          - auth.forbidden
+          - auth.unauthenticated
+          - internal
+          - request.malformed
+          - request.method_not_allowed
+          - request.not_found
+          - request.too_large
+        detail:
+          type: string
+          description: For people; it may change
+        errors:
+          type: array
+          description: "Only with request.invalid: one entry per broken field"
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+                description: The code of the broken rule
+              detail:
+                type: string
+                description: For people; it may change
+              field:
+                type: string
+                description: "The field, parameter or header"
+        instance:
+          type: string
+          description: The request path
+        requestId:
+          type: string
+          format: uuid
+          description: The response's X-Request-Id
+        status:
+          type: integer
+          format: int32
+          description: The HTTP status
+        title:
+          type: string
+          description: The reason phrase of the status
+        type:
+          type: string
+          description: "Always about:blank: the status and the code identify the error"
+      required:
+      - code
+      - detail
+      - status
+      - title
+      - type
+  securitySchemes:
+    bearerAuth:
+      bearerFormat: JWT
+      scheme: bearer
+      type: http

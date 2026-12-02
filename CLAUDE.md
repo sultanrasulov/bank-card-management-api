@@ -5,7 +5,7 @@ A REST backend for bank cards: admins issue and manage cards and users, cardhold
 The approved design is `docs/design.md`. Read the relevant section before changing behavior. It is referenced, not imported, because of its size.
 How to run, call and develop the service is in `README.md`; keep it true when a command, an endpoint or an output it shows changes. Its walkthrough is executed by CI (design §9.5).
 Approach: Domain-Driven Design, kept pragmatic inside the starter's packages. See "Domain modeling".
-Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact version lives in one file only: `pom.xml`, the `Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml` or `.pre-commit-config.yaml`. Never repeat a version anywhere else, including here and in plans.
+Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact version lives in one file only: `pom.xml`, `.mvn/wrapper/maven-wrapper.properties` (Maven itself; the Enforcer's `requireMavenVersion` repeats it as a floor), the `Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml` or `.pre-commit-config.yaml`. Never repeat a version anywhere else, including here and in plans. The one exception is gitleaks: a pre-commit hook, which Dependabot updates, and the image of CI's history scan, which it cannot; a bump of one updates the other by hand.
 - HTTP: Spring Web MVC. JSON: the Jackson 3 of Spring Boot 4, every behavior configured explicitly (design §4.1).
 - Security: Spring Security with the OAuth2 Resource Server (Nimbus) for JWT, HS256 (design §5.2).
 - Persistence: Spring Data JPA on Hibernate 7, the PostgreSQL driver in `compile` scope; Liquibase YAML changelogs in `src/main/resources/db/migration`.
@@ -16,13 +16,13 @@ Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact versi
 - Logging: SLF4J with Spring Boot's structured logging, Elastic Common Schema outside the `dev` profile.
 
 ## Commands
-- `docker compose up --build --wait` (or `make run`): the full stack, as a reviewer runs it. `make down` stops it and deletes the database volume.
+- `docker compose up --build --wait` (or `make run`, which first checks for Compose 2.24): the full stack, as a reviewer runs it, on `localhost:8080` and `localhost:5432`. `APP_PORT` and `DB_PORT`, set in the shell or in `.env`, move the host ports; the walkthrough and `make smoke` read `APP_PORT` from the shell only. `make down` stops the stack and deletes the database volume.
 - `make verify` (`./mvnw verify`): formatting, compilation with Error Prone and NullAway, unit and integration tests, ArchUnit, SpotBugs with FindSecBugs, coverage thresholds. Integration tests need Docker running.
 - `./mvnw test`: unit tests only, without Docker.
 - One test: `./mvnw test -Dtest='CardTest#closeFailsWhenTheBalanceIsNotZero'`; one integration test: `./mvnw verify -Dit.test='CardIssueIT' -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true`, since the coverage thresholds fail on a subset of the tests.
 - `make requirement R=R11`: every test of one requirement (design §12).
-- `make smoke`: the composed stack, the README's walkthrough, the tests tagged `smoke`, and a graceful stop.
-- `make fmt`: Spotless apply. `make openapi`: regenerates `docs/openapi.yaml`. `make mutation`: PIT on `entity`, a report.
+- `make smoke`: the composed stack, the README's walkthrough, the tests tagged `smoke`, and a graceful stop with exit code 143, as a Compose project of its own; it ends by removing that stack and its data, and never touches the stack of `make run`.
+- `make fmt`: Spotless apply. `make openapi`: regenerates `docs/openapi.yaml`. `make mutation` (from phase 2, with `entity`): PIT on `entity`, a report.
 - `pre-commit install --hook-type pre-commit --hook-type commit-msg` once per clone: every commit then runs `.pre-commit-config.yaml` (basic checks, gitleaks, hadolint, Conventional Commits, `spotless:check`).
 
 ## Architecture
@@ -57,6 +57,7 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Fix an Error Prone, NullAway or SpotBugs finding at its cause. A suppression names its reason; a SpotBugs suppression goes into `spotbugs-exclude.xml` with its reason (design §9.1).
 
 ## Conventions
+- Files: a YAML file the project names ends in `.yaml`; a name the starter, a tool or GitHub fixes keeps its form (`application.yml`, `docker-compose.yml`, `.github/…/*.yml`). An image is named by its full version tag and its digest.
 - Names: an acronym is written as a word (`Dto`, `Jwt`, `UserId`). `dto` classes are `<Action>Request`, `<Resource>Response`, `<Resource>Mapper` or `Valid<Value>` with its validator.
 - Errors: mapping to HTTP lives only in `exception`. A `detail` is written from the `code`, never from an exception's message (design §7.2).
 - Logging: a database error and a 500 are logged once, at the error boundary; a 4xx logs its code at `DEBUG`. Audit events go to the `audit` logger (design §7.3). Never log a password, a token, a card number, a key or a body.
@@ -112,25 +113,43 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 ## Gotchas
 - `spring-boot-starter-web` is deprecated in favor of `spring-boot-starter-webmvc`, and Liquibase runs only with `spring-boot-starter-liquibase`, which brings its auto-configuration; `liquibase-core` alone migrates nothing.
 - Testcontainers 2 renamed its modules: `org.testcontainers:testcontainers-postgresql` and `testcontainers-junit-jupiter`.
+- Testcontainers reads `name:tag@sha256:…` as a repository named `name:tag` and refuses it as a substitute for `name`; the test configuration drops the tag and keeps the digest.
 - Jackson 3 moved databind to `tools.jackson.*`; its annotations stay in `com.fasterxml.jackson.annotation`.
-- A springdoc minor line is built on one Spring Boot minor; a springdoc update built on a newer Boot minor waits for that Boot update. Check it before merging a Dependabot pull request.
+- Jackson 3 sorts a class's properties alphabetically by default (record components keep their order); `application.yml` turns it off, and a test checks the order on a class, not a record.
+- Spring 7's `ProblemDetail` leaves `type` out unless it is set; the error boundary sets `about:blank` itself.
+- An exception that leaves a filter is logged again by Tomcat's `dispatcherServlet` logger, without the request id, and `ResponseEntityExceptionHandler` logs a rejected method at WARN; both are silenced, so an error is logged once, at the boundary.
+- springdoc's versions do not follow Boot's minor lines: even a patch release can be built on a newer Boot minor. Before merging a springdoc update, read the Boot version its parent POM names; one built on a newer Boot minor waits for that Boot update.
+- springdoc documents every `@RestController`, the `ErrorController` of `/error` too, as seven operations; that class carries `@Hidden`.
+- springdoc logs a WARN at every start unless `springdoc.api-docs.enabled` and `springdoc.swagger-ui.enabled` are set explicitly; `application.yml` sets both, since the documentation is served in every profile (design §8.1).
+- swagger-core's fluent setters (`description(…)`, `addProperty(…)`, …) return a raw `Schema`: a following call whose parameter is generic, such as `required(List<String>)`, `items(Schema<?>)` or `_enum(…)`, is an unchecked call, and assigning the result to a parameterized `Schema<…>` an unchecked conversion; `-Xlint:all -Werror` refuses both. Build schemas with the plain setters.
 - ArchUnit bans `java.util.Date`: issue tokens through Spring Security's `JwtEncoder` and `JwtClaimsSet` (`Instant`), never Nimbus's own `JWTClaimsSet` (`Date`).
 - `archunit-junit5` is built for JUnit Platform 1.x; Spring Boot 4.1 brings JUnit 6. Use `com.tngtech.archunit:archunit` and call `rule.check(classes)` from Jupiter tests (design §9.1).
 - An ArchUnit rule that finds no class fails (`failOnEmptyShould`). Add a rule with its first classes (design §11.1).
 - Spring Framework 7 depends on `commons-logging` directly. Never ban it in the Enforcer.
-- `-Xlint:all -Werror` on JDK 21 includes `this-escape`: a JPA entity, never `final`, must not call an overridable method from a constructor.
+- `-Xlint:all -Werror` on JDK 21 includes `this-escape` and `serial`: a JPA entity, never `final`, must not call an overridable method from a constructor, and every exception declares `serialVersionUID` and holds only fields of serializable types.
 - MapStruct's `@Generated` has source retention, so ArchUnit sees `…MapperImpl` without it; the naming rule exempts those classes by name (design §3.4).
 - BCrypt reads 72 bytes: `encode` throws above them, and `matches` compares only the first 72. Validate passwords as 8 to 72 bytes in UTF-8, at login too (design §4.1).
 - `DaoAuthenticationProvider` checks a disabled user before the password. The status check belongs in the post-authentication checks (design §5.1).
 - `PasswordEncoderFactories.createDelegatingPasswordEncoder()` fixes the BCrypt cost at 10; assemble `DelegatingPasswordEncoder` by hand (design §5.1).
 - Without a `JwtDecoder`, Spring Boot creates an in-memory user and logs its generated password; exclude `UserDetailsServiceAutoConfiguration` (design §11.2).
+- The `HttpSecurity` bean that Spring Security provides turns logout on: unless the chain disables it, `/logout` answers anyone with a redirect, by `POST` and, with CSRF protection off, by `GET`, `PUT` and `DELETE` too.
+- Three readers of a request body run outside Spring MVC, where no advice answers a body over the limit: Spring's `FormContentFilter` reads a form sent by `PUT`, `PATCH` or `DELETE` before the security chain; Tomcat parses a multipart body through its own stream, past any wrapper, for every request that reaches `DispatcherServlet`, health included; and Tomcat parses a posted form the same way whenever something asks for a parameter, as `DispatcherServlet` does when it logs at `DEBUG`. The size filter answers the first itself; `application.yml` turns multipart off, since the API takes no upload, and sets Tomcat's form limit to 16 KB (design §4.1).
+- Spring Boot 4 enables the liveness and readiness probes by default: the health body gains `groups`, and each group gets a path of its own. `application.yml` turns them off, so health shows only `status`.
+- pgjdbc's root package `org.postgresql` carries a Checker Framework `@DefaultQualifier`, and the driver brings `checker-qual` only at runtime: main code that names a type of that package itself (`PGProperty`, `PGConnection`), or writes a fully qualified `org.postgresql…` name in an expression, makes javac warn "unknown enum constant …TypeUseLocation", which `-Werror` fails. The constraint translator imports only `org.postgresql.util` (`PSQLException`, `ServerErrorMessage`, `PSQLState`), which compiles cleanly.
 - Hibernate parses constraint names from English message text. Read `PSQLException.getServerErrorMessage().getConstraint()` instead (design §4.4).
 - Hibernate 7.4 reports a lock timeout or a deadlock as one of several subclasses depending on the transaction's state. Handle `ConcurrencyFailureException`, never one subclass (design §6.4).
 - Hibernate renders `PESSIMISTIC_WRITE` on PostgreSQL as `FOR NO KEY UPDATE`.
 - PgJDBC puts PostgreSQL's `DETAIL`, with row values, into exception messages unless `logServerErrorDetail=false`; Hibernate's `SqlExceptionHelper` logs them again (design §7.2).
 - `/swagger-ui/**` does not match `/swagger-ui.html`, nor `/v3/api-docs/**` match `/v3/api-docs.yaml`. List each documentation path (design §5.3).
+- On a detected cloud platform (Kubernetes, Cloud Foundry, …) Spring Boot trusts `X-Forwarded-For` unless `server.forward-headers-strategy` is set; it is `none` here, so the client address stays the socket's (design §5.6).
 - Compose interpolates `${…}` from the shell and `.env`, never from an `env_file`; `env_file` with `required: false` needs Compose 2.24 (design §7.1, §9.3).
 - Docker sends `SIGKILL` 10 seconds after `SIGTERM` by default; `stop_grace_period: 30s` covers the 20-second shutdown phase. A JVM stopped cleanly by `SIGTERM` exits with 143, not 0 (design §7.4).
 - Never create `compose.override.yaml`: Compose merges it automatically and would change a reviewer's `docker compose up`.
+- gitleaks in Docker under a user other than the checkout's owner scans nothing and passes: git refuses the repository as dubious ownership. CI runs it with `--user "$(id -u):$(id -g)"`.
+- Dependabot updates no image in a workflow (`docker run`, `docker://`); actionlint's and gitleaks's images in `ci.yml` are updated by hand (design §9.6).
+- The actionlint release that `ci.yml` pins does not know the `ubuntu-26.04` label; `.github/actionlint.yaml` declares it until a release does.
+- zizmor audits `.github/dependabot.yml` as well as the workflow: an ecosystem without a `cooldown` of at least seven days is a finding, and `lint` fails on it.
+- `pre-commit autoupdate --freeze` takes the newest tag on a hook's default branch and misses a newer one cut on a side branch, as gitleaks's latest release is; pin such a tag's commit by hand.
+- A local rebuild takes the runtime stage's `apk upgrade` layer from the cache, so a local image keeps the Alpine packages of its first build until the base image changes, while CI builds without a cache; rebuild with `docker compose build --no-cache app` before scanning an image locally.
 - CodeQL's default setup and a CodeQL workflow cannot run side by side; this repository uses the default setup (design §9.6).
 - In tests, PostgreSQL's `deadlock_timeout` must stay under the test `lock_timeout`, or the deadlock test meets a lock timeout instead (design §10.2).

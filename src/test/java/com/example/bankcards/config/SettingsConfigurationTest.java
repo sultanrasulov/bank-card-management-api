@@ -1,0 +1,97 @@
+package com.example.bankcards.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+class SettingsConfigurationTest {
+
+  private final ApplicationContextRunner runner =
+      new ApplicationContextRunner()
+          .withUserConfiguration(SettingsConfiguration.class, TimeConfiguration.class)
+          .withPropertyValues("bank.time-zone=Europe/Moscow");
+
+  @Test
+  void aDevelopmentValueStopsTheStartWithoutAProfile() {
+    runner
+        .withPropertyValues("bank.token.signing-key=dev-only-signing-key")
+        .run(context ->
+            assertThat(context)
+                .hasFailed()
+                .getFailure()
+                .hasMessageContaining("bank.token.signing-key")
+                .hasMessageNotContaining("dev-only-signing-key"));
+  }
+
+  @Test
+  void theComposedDatabasePasswordIsRefusedWithoutAProfile() {
+    runner
+        .withPropertyValues("spring.datasource.password=dev-only-database-password")
+        .run(context ->
+            assertThat(context)
+                .hasFailed()
+                .getFailure()
+                .hasMessageContaining("spring.datasource.password")
+                .hasMessageNotContaining("dev-only-database-password"));
+  }
+
+  @Test
+  void aDevelopmentValuePassesInTheDevProfile() {
+    runner
+        .withPropertyValues(
+            "spring.profiles.active=dev", "bank.token.signing-key=dev-only-signing-key")
+        .run(context -> assertThat(context).hasNotFailed());
+  }
+
+  @Test
+  void severalDevelopmentValuesAreReportedInOneFailure() {
+    runner
+        .withPropertyValues(
+            "spring.datasource.password=dev-only-database-password",
+            "bank.card.hash-key=dev-only-hash-key")
+        .run(context ->
+            assertThat(context)
+                .hasFailed()
+                .getFailure()
+                .hasMessageContainingAll("spring.datasource.password", "bank.card.hash-key"));
+  }
+
+  @Test
+  void anUnknownTimeZoneStopsTheStart() {
+    runner
+        .withPropertyValues("bank.time-zone=Mars/Olympus_Mons")
+        .run(context ->
+            assertThat(context).hasFailed().getFailure().hasStackTraceContaining("bank.time-zone"));
+  }
+
+  @Test
+  void aMissingTimeZoneStopsTheStart() {
+    new ApplicationContextRunner()
+        .withUserConfiguration(SettingsConfiguration.class)
+        .run(context ->
+            assertThat(context).hasFailed().getFailure().hasStackTraceContaining("timeZone"));
+  }
+
+  @Test
+  void theTimeZoneDefaultsToMoscow() {
+    new ApplicationContextRunner()
+        .withInitializer(new ConfigDataApplicationContextInitializer())
+        .withUserConfiguration(SettingsConfiguration.class)
+        .run(context ->
+            assertThat(context.getBean(BankProperties.class).timeZone())
+                .isEqualTo(ZoneId.of("Europe/Moscow")));
+  }
+
+  @Test
+  void theClockIsUtcAndTicksInMicroseconds() {
+    runner.run(context ->
+        assertThat(context.getBean(Clock.class))
+            .isEqualTo(Clock.tick(Clock.systemUTC(), Duration.of(1, ChronoUnit.MICROS))));
+  }
+}

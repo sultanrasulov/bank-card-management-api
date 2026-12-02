@@ -1,0 +1,65 @@
+package com.example.bankcards.exception;
+
+import java.net.URI;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.MDC;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+
+/** Builds and logs the one problem+json document every error leaves as (RFC 9457). */
+final class Problems {
+
+  // The request id is read where the request's filter put it for every line of the request, so the
+  // document and the log name the same id.
+  private static final String REQUEST_ID = "http.request.id";
+  private static final URI BLANK = URI.create("about:blank");
+
+  private Problems() {}
+
+  /**
+   * The document for a code. The status is the code's own, or, for a response that keeps the
+   * container's status, that status.
+   */
+  static ResponseEntity<Object> response(
+      ErrorCode code, int status, String path, HttpHeaders headers) {
+    ProblemDetail problem =
+        ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(status), code.detail());
+    // Spring leaves the type out, which RFC 9457 reads as about:blank; the document states it.
+    problem.setType(BLANK);
+    URI instance = instance(path);
+    if (instance != null) {
+      problem.setInstance(instance);
+    }
+    problem.setProperty("code", code.code());
+    String requestId = MDC.get(REQUEST_ID);
+    if (requestId != null) {
+      problem.setProperty("requestId", requestId);
+    }
+    return ResponseEntity.status(status).headers(headers).body(problem);
+  }
+
+  /**
+   * A 4xx is an expected answer and logs only its code; a 5xx is a defect, logged once, here, with
+   * its cause.
+   */
+  static void log(Logger log, ErrorCode code, int status, @Nullable Throwable cause) {
+    if (status >= 500) {
+      log.atError().setCause(cause).log("Answered {} {}", status, code.code());
+    } else {
+      log.debug("Answered {} {}", status, code.code());
+    }
+  }
+
+  // The path as the container received it, still percent-encoded; a path that is no valid URI
+  // reference is left out rather than failing the error's own answer.
+  private static @Nullable URI instance(String path) {
+    try {
+      return URI.create(path);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+  }
+}

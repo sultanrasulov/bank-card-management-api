@@ -1,0 +1,116 @@
+package com.example.bankcards.exception;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Objects;
+import java.util.Set;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.web.firewall.RequestRejectedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.server.ContentTooLargeException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+@ExtendWith(OutputCaptureExtension.class)
+class ApiExceptionHandlerTest {
+
+  private static final String PATH = "/api/v1/cards/secret-value";
+
+  private final ApiExceptionHandler handler = new ApiExceptionHandler();
+  private final MockHttpServletRequest request = new MockHttpServletRequest("DELETE", PATH);
+
+  @Test
+  void anUnexpectedExceptionIsAnInternalProblemLoggedWithItsCause(CapturedOutput output) {
+    ResponseEntity<Object> response =
+        handler.handleUnexpected(new IllegalStateException("cause-text"), request);
+
+    assertThat(problem(response, 500, "internal").getDetail()).doesNotContain("cause-text");
+    assertThat(output.getOut()).contains("Answered 500 internal").contains("cause-text");
+  }
+
+  @Test
+  void springsOwnExceptionTakesTheCodeOfItsStatusAndNotItsMessage() throws Exception {
+    ResponseEntity<Object> response =
+        handler.handleException(
+            new NoResourceFoundException(HttpMethod.GET, PATH, "secret"),
+            new ServletWebRequest(request, new MockHttpServletResponse()));
+
+    assertThat(problem(response, 404, "request.not_found").getDetail())
+        .doesNotContain("secret-value");
+  }
+
+  @Test
+  void aRejectedMethodKeepsTheAllowHeaderAndLogsNoWarning(CapturedOutput output) throws Exception {
+    ResponseEntity<Object> response =
+        handler.handleException(
+            new HttpRequestMethodNotSupportedException("DELETE", Set.of("GET")),
+            new ServletWebRequest(request, new MockHttpServletResponse()));
+
+    problem(response, 405, "request.method_not_allowed");
+    assertThat(Objects.requireNonNull(response).getHeaders().getFirst(HttpHeaders.ALLOW))
+        .isEqualTo("GET");
+    assertThat(output.getOut()).doesNotContain("WARN");
+  }
+
+  @Test
+  void anUnauthenticatedCallerIsChallengedForABearerToken() {
+    ResponseEntity<Object> response =
+        handler.handleUnauthenticated(
+            new InsufficientAuthenticationException("secret-value"), request);
+
+    problem(response, 401, "auth.unauthenticated");
+    assertThat(Objects.requireNonNull(response).getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE))
+        .isEqualTo("Bearer");
+  }
+
+  @Test
+  void aDeniedCallerIsForbidden() {
+    ResponseEntity<Object> response =
+        handler.handleForbidden(new AccessDeniedException("secret-value"), request);
+
+    assertThat(problem(response, 403, "auth.forbidden").getDetail()).doesNotContain("secret-value");
+  }
+
+  @Test
+  void aRequestTheFirewallRejectsIsMalformed() {
+    ResponseEntity<Object> response =
+        handler.handleRejected(new RequestRejectedException("secret-value"), request);
+
+    assertThat(problem(response, 400, "request.malformed").getDetail())
+        .doesNotContain("secret-value");
+  }
+
+  @Test
+  void aBodyCutAtItsLimitIsTooLarge() throws Exception {
+    ResponseEntity<Object> response =
+        handler.handleException(
+            new ContentTooLargeException(null),
+            new ServletWebRequest(request, new MockHttpServletResponse()));
+
+    problem(response, 413, "request.too_large");
+  }
+
+  private static ProblemDetail problem(
+      @Nullable ResponseEntity<Object> response, int status, String code) {
+    ResponseEntity<Object> answered = Objects.requireNonNull(response, "no response");
+    assertThat(answered.getStatusCode().value()).isEqualTo(status);
+    Object body = Objects.requireNonNull(answered.getBody(), "no body");
+    assertThat(body).isInstanceOf(ProblemDetail.class);
+    ProblemDetail problem = (ProblemDetail) body;
+    assertThat(problem.getProperties()).containsEntry("code", code);
+    assertThat(problem.getInstance()).hasToString(PATH);
+    return problem;
+  }
+}
