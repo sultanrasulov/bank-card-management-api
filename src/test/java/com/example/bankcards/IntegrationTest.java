@@ -12,7 +12,9 @@ import org.springframework.context.annotation.Import;
 /**
  * Every integration test carries this one annotation, so Spring caches a single context: the
  * application, its connection pool and its database start once per run. A test that added its own
- * properties or mocks would start a second context.
+ * properties or mocks would start a second context. The service listens on a random port and the
+ * tests call it through a real HTTP client, so a request the container or a filter refuses behaves
+ * as it does for a client.
  *
  * <p>The lock timeout is one second, so a lock test finishes quickly; it is set where production
  * sets it, because the session that waits for a lock is the application's.
@@ -21,6 +23,7 @@ import org.springframework.context.annotation.Import;
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties =
         "spring.datasource.hikari.data-source-properties.options="
             + "-c lock_timeout=1s -c idle_in_transaction_session_timeout=30s")

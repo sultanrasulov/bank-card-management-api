@@ -131,6 +131,7 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Hibernate renders `PESSIMISTIC_WRITE` on PostgreSQL as `FOR NO KEY UPDATE`.
 - PgJDBC puts PostgreSQL's `DETAIL`, with row values, into exception messages unless `logServerErrorDetail=false`; Hibernate's `SqlExceptionHelper` logs them again (design §7.2).
 - `/swagger-ui/**` does not match `/swagger-ui.html`, nor `/v3/api-docs/**` match `/v3/api-docs.yaml`. List each documentation path (design §5.3).
+- On a detected cloud platform (Kubernetes, Cloud Foundry, …) Spring Boot trusts `X-Forwarded-For` unless `server.forward-headers-strategy` is set; it is `none` here, so the client address stays the socket's (design §5.6).
 - Compose interpolates `${…}` from the shell and `.env`, never from an `env_file`; `env_file` with `required: false` needs Compose 2.24 (design §7.1, §9.3).
 - Docker sends `SIGKILL` 10 seconds after `SIGTERM` by default; `stop_grace_period: 30s` covers the 20-second shutdown phase. A JVM stopped cleanly by `SIGTERM` exits with 143, not 0 (design §7.4).
 - Never create `compose.override.yaml`: Compose merges it automatically and would change a reviewer's `docker compose up`.

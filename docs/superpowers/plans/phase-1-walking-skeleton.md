@@ -168,7 +168,7 @@ Commit: `feat(api): add the request context and its log line`
 
 **Goal:** every request has an id that ties its response, its error and its log lines together.
 
-**Scope:** the request-context filter in `security`, registered by `config` through a `FilterRegistrationBean` before Spring Security's chain, for the `REQUEST` and `ERROR` dispatches; the MDC keys `requestId` and `clientAddress`; the `X-Request-Id` response header; one log line per request; Elastic Common Schema outside `dev`, plain text in `dev`.
+**Scope:** the request-context filter in `security`, registered by `config` through a `FilterRegistrationBean` before Spring Security's chain, for the `REQUEST` and `ERROR` dispatches; the MDC keys `http.request.id` and `client.address`; the `X-Request-Id` response header; one log line per request; Elastic Common Schema outside `dev`, plain text in `dev`.
 
 **Rules:**
 - design §7.2, §7.3, #90, #127. An incoming `X-Request-Id` is ignored. The log line holds the method, the path without its query, the status and the duration. On the `ERROR` dispatch the filter reuses the id kept as a request attribute;
@@ -233,6 +233,7 @@ Commit: `feat(auth): deny by default and bound request bodies`
 **Known pitfalls (verified):**
 - Without a `JwtDecoder`, Spring Boot creates an in-memory user and logs its generated password.
 - `/swagger-ui/**` does not match `/swagger-ui.html`, nor `/v3/api-docs/**` match `/v3/api-docs.yaml`: list each path.
+- Once every path but the public ones is denied, an anonymous request to an unknown path answers 401, not 404: the request-id test that expects a 404 error page changes, and the proof that an error page keeps the request's id passes to Task 6's test with a failing filter.
 
 ---
 

@@ -1,3 +1,8 @@
+server:
+  # The client address is the socket's: forwarded headers are not trusted, even on a platform
+  # where Spring Boot would otherwise read them.
+  forward-headers-strategy: none
+
 spring:
   application:
     name: bank-card-management-api
@@ -33,9 +38,26 @@ management:
       show-details: never
 
 logging:
+  structured:
+    format:
+      # Elastic Common Schema: each line one JSON object, each MDC value a field of its own.
+      console: ecs
   level:
     # It would log every SQL error again, with the row values PostgreSQL quotes.
     org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
 
 bank:
   time-zone: Europe/Moscow
+
+---
+# A developer at a terminal reads plain text, with the request's context on every line.
+spring:
+  config:
+    activate:
+      on-profile: dev
+logging:
+  structured:
+    format:
+      console: ""
+  pattern:
+    correlation: "[%X{http.request.id:-} %X{client.address:-}] "
