@@ -1,6 +1,6 @@
 # Two stages: the build needs a JDK and Maven's cache, the image only a JRE and the application.
 
-FROM eclipse-temurin:21.0.13.1_2-jdk-alpine@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13 AS build
+FROM eclipse-temurin:24.0.2_12-jdk-alpine@sha256:8fdbcb6bc6b846640cea7058e6eeb56c311fae4efaa506a213789134065c6b90 AS build
 WORKDIR /build
 
 # The wrapper and the POM first: a change of code alone downloads nothing again.
@@ -14,7 +14,7 @@ RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -ntp package -Dmaven.test.skip
     && java -Djarmode=tools -jar target/bank-card-management-api-*.jar \
         extract --layers --launcher --destination /extracted
 
-FROM eclipse-temurin:21.0.13.1_2-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
+FROM eclipse-temurin:24.0.2_12-jre-alpine@sha256:4044b6c87cb088885bcd0220f7dc7a8a4aab76577605fa471945d2e98270741f
 # Alpine publishes its security fixes before the base image is rebuilt with them; the image takes
 # them at build time, so a fix that exists never waits for the next base image.
 RUN apk upgrade --no-cache
