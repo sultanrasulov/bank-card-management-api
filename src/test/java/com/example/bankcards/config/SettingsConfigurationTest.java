@@ -30,6 +30,18 @@ class SettingsConfigurationTest {
   }
 
   @Test
+  void theComposedDatabasePasswordIsRefusedWithoutAProfile() {
+    runner
+        .withPropertyValues("spring.datasource.password=dev-only-database-password")
+        .run(context ->
+            assertThat(context)
+                .hasFailed()
+                .getFailure()
+                .hasMessageContaining("spring.datasource.password")
+                .hasMessageNotContaining("dev-only-database-password"));
+  }
+
+  @Test
   void aDevelopmentValuePassesInTheDevProfile() {
     runner
         .withPropertyValues(

@@ -992,7 +992,7 @@ The hash is a lookup structure for one question, "is this number taken", not a p
 - **One changeset per change**, with an id equal to the file name and one author. An applied changeset never changes, since Liquibase checks its checksum; a correction is a new changeset.
 - **Every changeset has a rollback.** Liquibase derives it for `createTable`, `createIndex` and `addForeignKeyConstraint`; each `sql` change carries an explicit `rollback` block (`DROP CONSTRAINT`, `DROP INDEX`).
 - **Explicit names.** Every table, constraint and index is created with the name of §6.2. `CHECK` constraints and the partial unique index are written as `sql` changes inside the YAML changesets, so each keeps its explicit name and its exact PostgreSQL form.
-- **Startup.** Liquibase migrates when the service starts, before Hibernate validates the mapping.
+- **Startup.** Liquibase migrates when the service starts, before Hibernate validates the mapping. Its usage analytics are off (`spring.liquibase.analytics-enabled: false`), so a start makes no call outside the service.
 - **Tests.** Integration tests run the same changelog on PostgreSQL in Testcontainers. One test runs Liquibase's `updateTestingRollback` command on an empty database, which applies the changelog, rolls it back and applies it again, so a rollback that does not work fails the build before it is needed; one test checks every constraint name of §4.4 against `pg_constraint` and `pg_indexes` (§10).
 
 ## 7. Configuration and logging
@@ -1120,7 +1120,7 @@ One Maven module, built with the Maven Wrapper (`./mvnw`, which pins the Maven v
 | `requirePluginVersions` | Every plugin has a version, so the build does not change with Maven's defaults |
 | `requireReleaseDeps` | No snapshot dependency |
 | `banDuplicatePomDependencyVersions` | A dependency is declared once |
-| `dependencyConvergence` | One version of every library on the classpath; if the transitive dependencies that the parent does not manage make it noisy, `requireUpperBoundDeps` takes its place |
+| `requireUpperBoundDeps` | Every library resolves to the highest version any path asks for, so no library runs below a version some caller was built against (#137) |
 | `bannedDependencies` | No `org.projectlombok:lombok`, so annotation processors only add files (#62); no `junit:junit` and no `org.junit.vintage`, so every test is JUnit Jupiter. `commons-logging` is not banned: Spring Framework 7 depends on it directly |
 
 ### 9.2 Container image
@@ -1130,7 +1130,7 @@ The `Dockerfile` builds the service in two stages:
 1. **Build**, on `eclipse-temurin:21-jdk-alpine`: copies the wrapper and `pom.xml` first and resolves dependencies, then the sources, and runs `./mvnw -B package -Dmaven.test.skip=true`, with a BuildKit cache mount on `~/.m2`, so a change of code does not download the dependencies again. The tests run in CI, not in the image build, and are not even compiled there. The jar is extracted into its layers (`java -Djarmode=tools -jar app.jar extract --layers --launcher`), so a rebuild after a code change replaces only the application layer.
 2. **Run**, on `eclipse-temurin:21-jre-alpine`: the layers, `TZ=UTC` (§7.1), the user `65532:65532`, never root, and an exec-form `ENTRYPOINT` on Spring Boot's launcher, so `SIGTERM` reaches the JVM (§7.4). The JVM sizes its heap from the container's memory limit (`-XX:MaxRAMPercentage=75`).
 
-- Both base images are pinned by digest next to their tag, so a build is repeatable and an update is a visible change (§9.6).
+- Both base images are pinned by digest next to their full version tag, so a build is repeatable, a reader sees the exact version, and an update is a visible change (§9.6).
 - `.dockerignore` is a list of what is allowed: `*`, then `!mvnw`, `!.mvn/`, `!pom.xml` and `!src/main/`. Only what it names enters the build context, so a new local file, a `.env`, a key or an IDE folder never reaches an image layer.
 - The image carries OCI labels for its source repository and revision.
 
@@ -1140,7 +1140,7 @@ The `Dockerfile` builds the service in two stages:
 
 | Service | Definition |
 |---|---|
-| `postgres` | `postgres:18-alpine`, pinned by digest: the newest PostgreSQL major with a year of minor releases. It receives only `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`, through its own `environment`, never the service's secrets. A named volume holds the data; health is `pg_isready` |
+| `postgres` | PostgreSQL 18 on Alpine, named by its full version tag and pinned by digest: the newest PostgreSQL major with a year of minor releases. It receives only `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`, through its own `environment`, never the service's secrets. A named volume holds the data; health is `pg_isready` |
 | `app` | Built from the `Dockerfile`; starts after `postgres` is healthy (`depends_on` with `condition: service_healthy`); health is `wget -q -O- http://localhost:8080/actuator/health`, BusyBox `wget` being in the Alpine image; `stop_grace_period: 30s` (§7.4) |
 
 - **Environment.** The service reads `.env.example` and then the optional `.env` (`required: false`, §7.1), with `SPRING_DATASOURCE_URL` pointing at `postgres`. The database password is defined once, as a YAML anchor that both services use:
@@ -1550,3 +1550,7 @@ Each decision records why. A change to a decision the repository already holds u
 | 134 | Reviewer environment | *Changed* §9.3, §9.4, §9.6: host ports from `APP_PORT` and `DB_PORT` with defaults 8080 and 5432; `make run` checks the Compose version first; `lint` checks that every text file is stored with LF | A taken port, an old Compose or a CRLF checkout each gives a reader a plain message or a red check instead of a puzzle |
 | 135 | Problem extension members | *Changed* §4.1, §4.4: a problem+json document carries an extension member only when it applies; `errors` appears only with `request.invalid` | RFC 9457 defines extensions as optional members, and a client never meets `"errors": null` on a 401 |
 | 136 | Traceability states | *Changed* §12: the traceability test also fails on a phase whose state is neither `planned` nor `delivered` | Each phase's pull request writes its state by hand, and a misspelt state would switch the check off for that phase |
+| 137 | Dependency versions | *Changed* §9.1: the Enforcer runs `requireUpperBoundDeps` in place of `dependencyConvergence`, the check §11.3 scheduled for phase 1 | liquibase-core's own dependencies disagree on two versions; pinning them would freeze versions the project does not choose, while the upper bound still refuses a library resolved below what a caller needs |
+| 138 | File extensions | A YAML file the project names uses `.yaml`; a name that the starter, a tool or GitHub fixes keeps its form (`application.yml` and `docker-compose.yml` from the starter, `.pre-commit-config.yaml`, `.github/…/*.yml`) | `.yaml` is the extension the YAML project recommends, one rule for the project's own files leaves no choice per file, and a reviewer finds the starter's files where the starter put them |
+| 139 | Image tags | *Changed* §9.2, §9.3: every image is named by its full version tag next to its digest (`<image>:<version>-alpine@sha256:…`), without the Alpine release in the tag | The digest makes a build repeatable, since a tag of an official image is rebuilt in place; the full version shows a reader what runs; and an Alpine rebuild arrives as a new digest of the same tag, which Dependabot proposes |
+| 140 | Liquibase analytics | *Changed* §6.6: Liquibase's usage analytics are off, in the service and in the rollback test | Otherwise every start asks Liquibase's server whether to send usage data, waits up to 1.5 seconds for the answer, and leaves that decision to the server |

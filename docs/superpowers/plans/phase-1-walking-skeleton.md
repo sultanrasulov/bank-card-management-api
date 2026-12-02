@@ -170,7 +170,9 @@ Commit: `feat(api): add the request context and its log line`
 
 **Scope:** the request-context filter in `security`, registered by `config` through a `FilterRegistrationBean` before Spring Security's chain, for the `REQUEST` and `ERROR` dispatches; the MDC keys `requestId` and `clientAddress`; the `X-Request-Id` response header; one log line per request; Elastic Common Schema outside `dev`, plain text in `dev`.
 
-**Rules:** design §7.2, §7.3, #90, #127. An incoming `X-Request-Id` is ignored. The log line holds the method, the path without its query, the status and the duration. On the `ERROR` dispatch the filter reuses the id kept as a request attribute.
+**Rules:**
+- design §7.2, §7.3, #90, #127. An incoming `X-Request-Id` is ignored. The log line holds the method, the path without its query, the status and the duration. On the `ERROR` dispatch the filter reuses the id kept as a request attribute;
+- `@IntegrationTest` starts the service on a random port, and the tests call it through a real HTTP client (design §10.1): a path that the container or the firewall rejects behaves there as it does for a client.
 
 **Provides:** the request id in the MDC and as a request attribute, which the error boundary of Task 6 reads.
 
@@ -275,6 +277,7 @@ Commit: `chore(build): add the image and the composed stack`
 - Docker sends `SIGKILL` 10 seconds after `SIGTERM` by default; `stop_grace_period: 30s` covers the 20-second shutdown phase.
 - `ENTRYPOINT` in exec form, so `SIGTERM` reaches the JVM.
 - Never create `compose.override.yaml`.
+- Each base image is named by its full version tag next to its digest, without the Alpine release in the tag, as the database image is (#139): Dependabot keeps a tag's suffix, so an Alpine release in it would never move.
 
 ---
 
@@ -284,7 +287,7 @@ Commit: `docs(readme): add the run guide and the smoke run`
 **Goal:** a reader runs the service from the README, and CI runs the same commands.
 
 **Scope:**
-- `README.md` in English: the prerequisites of §9.5, the start, changing the host ports through the shell or `.env`, the walkthrough of phase 1 (health, Swagger UI, an example 401), stopping and resetting;
+- `README.md` in English: the prerequisites of §9.5, the start, changing the host ports through the shell or `.env`, the walkthrough of phase 1 (health, Swagger UI, an example 401), stopping and resetting; the default database URL names `localhost:5432`, so a reader who changes `DB_PORT` and runs the service from an IDE sets `SPRING_DATASOURCE_URL` too;
 - the script that extracts the walkthrough's `<!-- walkthrough -->` blocks and runs them with `set -euo pipefail`;
 - the smoke test in the test root, tagged `smoke` and `R21`;
 - the `make smoke` target.

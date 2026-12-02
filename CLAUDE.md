@@ -57,6 +57,7 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Fix an Error Prone, NullAway or SpotBugs finding at its cause. A suppression names its reason; a SpotBugs suppression goes into `spotbugs-exclude.xml` with its reason (design §9.1).
 
 ## Conventions
+- Files: a YAML file the project names ends in `.yaml`; a name the starter, a tool or GitHub fixes keeps its form (`application.yml`, `docker-compose.yml`, `.github/…/*.yml`). An image is named by its full version tag and its digest.
 - Names: an acronym is written as a word (`Dto`, `Jwt`, `UserId`). `dto` classes are `<Action>Request`, `<Resource>Response`, `<Resource>Mapper` or `Valid<Value>` with its validator.
 - Errors: mapping to HTTP lives only in `exception`. A `detail` is written from the `code`, never from an exception's message (design §7.2).
 - Logging: a database error and a 500 are logged once, at the error boundary; a 4xx logs its code at `DEBUG`. Audit events go to the `audit` logger (design §7.3). Never log a password, a token, a card number, a key or a body.
@@ -112,6 +113,7 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 ## Gotchas
 - `spring-boot-starter-web` is deprecated in favor of `spring-boot-starter-webmvc`, and Liquibase runs only with `spring-boot-starter-liquibase`, which brings its auto-configuration; `liquibase-core` alone migrates nothing.
 - Testcontainers 2 renamed its modules: `org.testcontainers:testcontainers-postgresql` and `testcontainers-junit-jupiter`.
+- Testcontainers reads `name:tag@sha256:…` as a repository named `name:tag` and refuses it as a substitute for `name`; the test configuration drops the tag and keeps the digest.
 - Jackson 3 moved databind to `tools.jackson.*`; its annotations stay in `com.fasterxml.jackson.annotation`.
 - springdoc's versions do not follow Boot's minor lines: even a patch release can be built on a newer Boot minor. Before merging a springdoc update, read the Boot version its parent POM names; one built on a newer Boot minor waits for that Boot update.
 - ArchUnit bans `java.util.Date`: issue tokens through Spring Security's `JwtEncoder` and `JwtClaimsSet` (`Instant`), never Nimbus's own `JWTClaimsSet` (`Date`).

@@ -3,6 +3,25 @@ spring:
     name: bank-card-management-api
   lifecycle:
     timeout-per-shutdown-phase: 20s
+  datasource:
+    # The composed database, published on localhost; a deployment sets its own URL. The password
+    # is a secret and has no default.
+    url: jdbc:postgresql://localhost:5432/bank
+    username: bank
+    hikari:
+      # Set apart from the URL, so a deployment that sets its own URL keeps them.
+      data-source-properties:
+        options: "-c lock_timeout=5s -c idle_in_transaction_session_timeout=30s"
+        # Keeps PostgreSQL's DETAIL, which quotes row values, out of exception messages.
+        logServerErrorDetail: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  liquibase:
+    change-log: classpath:db/migration/db.changelog-master.yaml
+    # Otherwise Liquibase asks its own server at every start whether to send usage data.
+    analytics-enabled: false
 
 management:
   endpoints:
@@ -12,6 +31,11 @@ management:
   endpoint:
     health:
       show-details: never
+
+logging:
+  level:
+    # It would log every SQL error again, with the row values PostgreSQL quotes.
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
 
 bank:
   time-zone: Europe/Moscow
