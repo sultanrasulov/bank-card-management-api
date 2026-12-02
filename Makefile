@@ -1,4 +1,4 @@
-.PHONY: verify fmt openapi requirement run down check-compose
+.PHONY: verify fmt openapi requirement run down check-compose smoke
 
 # Formatting, compilation with Error Prone and NullAway, unit and integration tests, ArchUnit,
 # SpotBugs with FindSecBugs, coverage thresholds.
@@ -15,6 +15,21 @@ run: check-compose
 # Stops the stack and deletes the database volume.
 down:
 	docker compose down -v
+
+# What CI's smoke job runs: the composed stack, the README's walkthrough, the tests tagged smoke,
+# and a graceful stop, whose exit code must be 143. On a failure it prints the logs of both
+# services; it always ends with the stack and its data removed. A run that finds no smoke test
+# fails.
+smoke: check-compose
+	@trap 'status=$$?; if [ $$status -ne 0 ]; then docker compose logs --no-color; fi; docker compose down -v; exit $$status' EXIT; \
+	set -eu; \
+	REVISION=$$(git rev-parse HEAD 2>/dev/null || echo unknown) docker compose up --build --wait; \
+	./scripts/walkthrough.sh README.md; \
+	./mvnw -B test -Dgroups=smoke -Dtest.excludedGroups= -DfailIfNoTests=true -Djacoco.skip=true; \
+	docker compose stop app; \
+	code=$$(docker inspect --format '{{.State.ExitCode}}' "$$(docker compose ps --all --quiet app)"); \
+	if [ "$$code" -ne 143 ]; then echo "The service stopped with exit code $$code, not 143" >&2; exit 1; fi; \
+	echo "Smoke run passed: the service stopped gracefully with exit code 143."
 
 # The optional .env of docker-compose.yml needs Compose 2.24 or later. COMPOSE_VERSION may be set
 # to check another version.
