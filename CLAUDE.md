@@ -5,7 +5,7 @@ A REST backend for bank cards: admins issue and manage cards and users, cardhold
 The approved design is `docs/design.md`. Read the relevant section before changing behavior. It is referenced, not imported, because of its size.
 How to run, call and develop the service is in `README.md`; keep it true when a command, an endpoint or an output it shows changes. Its walkthrough is executed by CI (design §9.5).
 Approach: Domain-Driven Design, kept pragmatic inside the starter's packages. See "Domain modeling".
-Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact version lives in one file only: `pom.xml`, `.mvn/wrapper/maven-wrapper.properties` (Maven itself; the Enforcer's `requireMavenVersion` repeats it as a floor), the `Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml` or `.pre-commit-config.yaml`. Never repeat a version anywhere else, including here and in plans.
+Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact version lives in one file only: `pom.xml`, `.mvn/wrapper/maven-wrapper.properties` (Maven itself; the Enforcer's `requireMavenVersion` repeats it as a floor), the `Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml` or `.pre-commit-config.yaml`. Never repeat a version anywhere else, including here and in plans. The one exception is gitleaks: a pre-commit hook, which Dependabot updates, and the image of CI's history scan, which it cannot; a bump of one updates the other by hand.
 - HTTP: Spring Web MVC. JSON: the Jackson 3 of Spring Boot 4, every behavior configured explicitly (design §4.1).
 - Security: Spring Security with the OAuth2 Resource Server (Nimbus) for JWT, HS256 (design §5.2).
 - Persistence: Spring Data JPA on Hibernate 7, the PostgreSQL driver in `compile` scope; Liquibase YAML changelogs in `src/main/resources/db/migration`.
@@ -145,5 +145,10 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Compose interpolates `${…}` from the shell and `.env`, never from an `env_file`; `env_file` with `required: false` needs Compose 2.24 (design §7.1, §9.3).
 - Docker sends `SIGKILL` 10 seconds after `SIGTERM` by default; `stop_grace_period: 30s` covers the 20-second shutdown phase. A JVM stopped cleanly by `SIGTERM` exits with 143, not 0 (design §7.4).
 - Never create `compose.override.yaml`: Compose merges it automatically and would change a reviewer's `docker compose up`.
+- gitleaks in Docker under a user other than the checkout's owner scans nothing and passes: git refuses the repository as dubious ownership. CI runs it with `--user "$(id -u):$(id -g)"`.
+- Dependabot updates no image in a workflow (`docker run`, `docker://`); actionlint's and gitleaks's images in `ci.yml` are updated by hand (design §9.6).
+- The actionlint release that `ci.yml` pins does not know the `ubuntu-26.04` label; `.github/actionlint.yaml` declares it until a release does.
+- zizmor audits `.github/dependabot.yml` as well as the workflow: an ecosystem without a `cooldown` of at least seven days is a finding, and `lint` fails on it.
+- `pre-commit autoupdate --freeze` takes the newest tag on a hook's default branch and misses a newer one cut on a side branch, as gitleaks's latest release is; pin such a tag's commit by hand.
 - CodeQL's default setup and a CodeQL workflow cannot run side by side; this repository uses the default setup (design §9.6).
 - In tests, PostgreSQL's `deadlock_timeout` must stay under the test `lock_timeout`, or the deadlock test meets a lock timeout instead (design §10.2).

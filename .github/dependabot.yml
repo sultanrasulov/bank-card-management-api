@@ -1,0 +1,77 @@
+# Weekly updates. Minor and patch updates of one ecosystem come as one pull request, a major one
+# alone; every commit message starts with chore(deps). A release is proposed once it is a week old,
+# so one withdrawn soon after its publication, as a compromised release is, never reaches a pull
+# request; security updates do not wait.
+version: 2
+
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      maven:
+        update-types: [minor, patch]
+        # springdoc does not follow Spring Boot's minor lines: even its patch release may be built
+        # on a newer Boot minor, so it comes alone and waits when it is.
+        exclude-patterns: ["org.springdoc:*"]
+    ignore:
+      # Moving to the next Spring Boot minor is a decision of the design, not an update.
+      - dependency-name: org.springframework.boot:spring-boot-starter-parent
+        update-types: [version-update:semver-minor]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      docker:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      docker-compose:
+        update-types: [minor, patch]
+    ignore:
+      # A new PostgreSQL major is a decision with a migration of the data, not an update.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      github-actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      pre-commit:
+        update-types: [minor, patch]
