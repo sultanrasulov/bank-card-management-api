@@ -15,8 +15,12 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.server.ContentTooLargeException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @ExtendWith(OutputCaptureExtension.class)
@@ -58,6 +62,44 @@ class ApiExceptionHandlerTest {
     assertThat(Objects.requireNonNull(response).getHeaders().getFirst(HttpHeaders.ALLOW))
         .isEqualTo("GET");
     assertThat(output.getOut()).doesNotContain("WARN");
+  }
+
+  @Test
+  void anUnauthenticatedCallerIsChallengedForABearerToken() {
+    ResponseEntity<Object> response =
+        handler.handleUnauthenticated(
+            new InsufficientAuthenticationException("secret-value"), request);
+
+    problem(response, 401, "auth.unauthenticated");
+    assertThat(Objects.requireNonNull(response).getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE))
+        .isEqualTo("Bearer");
+  }
+
+  @Test
+  void aDeniedCallerIsForbidden() {
+    ResponseEntity<Object> response =
+        handler.handleForbidden(new AccessDeniedException("secret-value"), request);
+
+    assertThat(problem(response, 403, "auth.forbidden").getDetail()).doesNotContain("secret-value");
+  }
+
+  @Test
+  void aRequestTheFirewallRejectsIsMalformed() {
+    ResponseEntity<Object> response =
+        handler.handleRejected(new RequestRejectedException("secret-value"), request);
+
+    assertThat(problem(response, 400, "request.malformed").getDetail())
+        .doesNotContain("secret-value");
+  }
+
+  @Test
+  void aBodyCutAtItsLimitIsTooLarge() throws Exception {
+    ResponseEntity<Object> response =
+        handler.handleException(
+            new ContentTooLargeException(null),
+            new ServletWebRequest(request, new MockHttpServletResponse()));
+
+    problem(response, 413, "request.too_large");
   }
 
   private static ProblemDetail problem(

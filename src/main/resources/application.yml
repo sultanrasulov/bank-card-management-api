@@ -2,6 +2,10 @@ server:
   # The client address is the socket's: forwarded headers are not trusted, even on a platform
   # where Spring Boot would otherwise read them.
   forward-headers-strategy: none
+  tomcat:
+    # Tomcat parses a posted form itself, past the size filter's stream, whenever something asks
+    # for a request parameter; its own limit is the API's.
+    max-http-form-post-size: 16KB
 
 spring:
   application:
@@ -31,6 +35,11 @@ spring:
     datatype:
       datetime:
         write-dates-as-timestamps: false
+  servlet:
+    multipart:
+      # The API takes no upload. Tomcat would parse a multipart body through its own stream, past
+      # the size limit, for every request that reaches Spring MVC, health included.
+      enabled: false
   jpa:
     open-in-view: false
     hibernate:
@@ -48,6 +57,10 @@ management:
   endpoint:
     health:
       show-details: never
+      # Spring Boot 4 adds the liveness and readiness groups by default, as paths of their own and
+      # as a list of names in the body; only /actuator/health is served, and only its status.
+      probes:
+        enabled: false
 
 logging:
   structured:

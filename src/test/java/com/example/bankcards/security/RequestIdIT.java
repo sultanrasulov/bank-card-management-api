@@ -66,16 +66,17 @@ class RequestIdIT {
     assertThat(output.getOut()).doesNotContain(requestId);
   }
 
+  // A refusal is an expected answer, logged at DEBUG: the request's own line is its only one.
   @Test
-  void anErrorPageKeepsTheRequestIdAndAddsNoSecondLine(CapturedOutput output) throws Exception {
+  void aRefusalKeepsTheRequestIdAndAddsNoSecondLine(CapturedOutput output) throws Exception {
     HttpResponse<String> response = get("/nothing/here?number=4000001234567899");
 
-    assertThat(response.statusCode()).isEqualTo(404);
+    assertThat(response.statusCode()).isEqualTo(401);
     String requestId = response.headers().firstValue("X-Request-Id").orElseThrow();
     assertThat(output.getOut().lines().filter(line -> line.contains(requestId)))
         .singleElement()
         .asString()
-        .contains("GET /nothing/here 404 ");
+        .contains("GET /nothing/here 401 ");
     assertThat(output.getOut()).doesNotContain("4000001234567899");
   }
 

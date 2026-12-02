@@ -1,6 +1,7 @@
 package com.example.bankcards.config;
 
 import com.example.bankcards.security.RequestIdFilter;
+import com.example.bankcards.security.RequestSizeFilter;
 import jakarta.servlet.DispatcherType;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -21,6 +22,18 @@ class FilterConfiguration {
     // First of all, so its id and its line cover whatever any later filter does.
     registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
     registration.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ERROR);
+    return registration;
+  }
+
+  @Bean
+  FilterRegistrationBean<RequestSizeFilter> requestSizeFilterRegistration() {
+    FilterRegistrationBean<RequestSizeFilter> registration =
+        new FilterRegistrationBean<>(new RequestSizeFilter());
+    // Right after the request id, so a refusal carries it, and before authentication, so an
+    // oversized body is refused before anything else is done for it.
+    registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
+    // An error page reads no body, and a once-per-request filter skips it anyway.
+    registration.setDispatcherTypes(DispatcherType.REQUEST);
     return registration;
   }
 }

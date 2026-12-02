@@ -7,6 +7,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -16,19 +19,39 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 
 /**
  * Turns every error raised in Spring MVC into problem+json. Spring's own exceptions keep the status
- * Spring gives them and take the code of that status; anything unexpected is a 500.
+ * Spring gives them and take the code of that status; anything unexpected is a 500. Spring
+ * Security's refusals arrive here too, handed over by the filter chain.
  */
 @RestControllerAdvice
 final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
   private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
+  // RFC 6750, section 3: a request without credentials is challenged with the scheme alone.
+  private static final HttpHeaders BEARER_CHALLENGE = HttpHeaders.readOnlyHttpHeaders(challenge());
+
   @ExceptionHandler(Exception.class)
   ResponseEntity<Object> handleUnexpected(Exception exception, HttpServletRequest request) {
-    ErrorCode code = ErrorCode.INTERNAL;
-    Problems.log(log, code, code.status().value(), exception);
-    return Problems.response(
-        code, code.status().value(), request.getRequestURI(), HttpHeaders.EMPTY);
+    return answer(ErrorCode.INTERNAL, exception, request, HttpHeaders.EMPTY);
+  }
+
+  @ExceptionHandler(AuthenticationException.class)
+  ResponseEntity<Object> handleUnauthenticated(
+      AuthenticationException exception, HttpServletRequest request) {
+    return answer(ErrorCode.AUTH_UNAUTHENTICATED, exception, request, BEARER_CHALLENGE);
+  }
+
+  @ExceptionHandler(AccessDeniedException.class)
+  ResponseEntity<Object> handleForbidden(
+      AccessDeniedException exception, HttpServletRequest request) {
+    return answer(ErrorCode.AUTH_FORBIDDEN, exception, request, HttpHeaders.EMPTY);
+  }
+
+  // The firewall refuses a URL it cannot trust, such as one with an encoded line break.
+  @ExceptionHandler(RequestRejectedException.class)
+  ResponseEntity<Object> handleRejected(
+      RequestRejectedException exception, HttpServletRequest request) {
+    return answer(ErrorCode.REQUEST_MALFORMED, exception, request, HttpHeaders.EMPTY);
   }
 
   // Spring writes a rejected method at WARN; a 4xx is an expected answer, logged at DEBUG.
@@ -59,5 +82,18 @@ final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ErrorCode code = ErrorCode.forStatus(status.value());
     Problems.log(log, code, status.value(), exception);
     return Problems.response(code, status.value(), servlet.getRequest().getRequestURI(), headers);
+  }
+
+  private static ResponseEntity<Object> answer(
+      ErrorCode code, Exception exception, HttpServletRequest request, HttpHeaders headers) {
+    int status = code.status().value();
+    Problems.log(log, code, status, exception);
+    return Problems.response(code, status, request.getRequestURI(), headers);
+  }
+
+  private static HttpHeaders challenge() {
+    HttpHeaders headers = new HttpHeaders();
+    headers.set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+    return headers;
   }
 }
