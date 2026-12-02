@@ -233,6 +233,7 @@ Commit: `feat(auth): deny by default and bound request bodies`
 **Known pitfalls (verified):**
 - Without a `JwtDecoder`, Spring Boot creates an in-memory user and logs its generated password.
 - `/swagger-ui/**` does not match `/swagger-ui.html`, nor `/v3/api-docs/**` match `/v3/api-docs.yaml`: list each path.
+- The advice answers every exception it has no handler for with 500 `internal`; `AuthenticationException`, `AccessDeniedException` and `RequestRejectedException` each get their own handler in `exception` (401 `auth.unauthenticated` with `WWW-Authenticate: Bearer`, 403 `auth.forbidden`, 400 `request.malformed`).
 - Once every path but the public ones is denied, an anonymous request to an unknown path answers 401, not 404: the request-id test that expects a 404 error page changes, and the proof that an error page keeps the request's id passes to Task 6's test with a failing filter.
 
 ---

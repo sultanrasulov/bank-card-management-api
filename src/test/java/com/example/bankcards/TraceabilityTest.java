@@ -4,8 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectPackage;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -37,14 +35,11 @@ import org.junit.platform.launcher.core.LauncherFactory;
  */
 class TraceabilityTest {
 
-  private static final Path DESIGN = Path.of("docs", "design.md");
   private static final String ROOT = "com.example.bankcards";
 
   private static final Pattern REQUIREMENT = Pattern.compile("R(\\d+)");
   private static final Pattern REQUIREMENT_TAG = Pattern.compile("R\\d+");
   private static final Pattern REQUIREMENT_ROW = Pattern.compile("^\\| (R\\d+) \\|");
-  private static final Pattern PHASE_ROW = Pattern.compile("^\\| \\d+ \\|");
-  private static final Pattern CELL_SEPARATOR = Pattern.compile("\\|");
   private static final Set<String> STATES = Set.of("planned", "delivered");
 
   // Ordered by number for reading, but never equal for two spellings: R024 is not R24 to -Dgroups.
@@ -54,7 +49,7 @@ class TraceabilityTest {
 
   @Test
   void everyDeliveredRequirementHasEvidence() throws IOException {
-    assertThat(problems(Files.readString(DESIGN), discoverRequirementTags())).isEmpty();
+    assertThat(problems(DesignDocument.read(), discoverRequirementTags())).isEmpty();
   }
 
   @Test
@@ -158,10 +153,9 @@ class TraceabilityTest {
 
   private static List<String> problems(String design, Map<String, List<String>> testsByTag) {
     List<String> lines = design.lines().toList();
-    SortedSet<String> requirements = requirementRows(section(lines, "### 1.1 "));
-    List<String> phaseRows =
-        section(lines, "### 11.2 ").stream().filter(PHASE_ROW.asPredicate()).toList();
-    SortedSet<String> rowsOutsideTests = requirementRows(section(lines, "## 12. "));
+    SortedSet<String> requirements = requirementRows(DesignDocument.section(lines, "### 1.1 "));
+    List<String> phaseRows = DesignDocument.phaseRows(lines);
+    SortedSet<String> rowsOutsideTests = requirementRows(DesignDocument.section(lines, "## 12. "));
 
     List<String> problems = new ArrayList<>();
     if (requirements.isEmpty()) {
@@ -177,7 +171,7 @@ class TraceabilityTest {
     SortedSet<String> phased = new TreeSet<>(BY_NUMBER);
     SortedSet<String> delivered = new TreeSet<>(BY_NUMBER);
     for (String row : phaseRows) {
-      List<String> cells = cells(row);
+      List<String> cells = DesignDocument.cells(row);
       String state = cells.get(cells.size() - 1);
       if (!STATES.contains(state)) {
         problems.add(
@@ -264,20 +258,6 @@ class TraceabilityTest {
     return identifier.getUniqueId();
   }
 
-  /** The lines from the heading that starts with the prefix up to the next heading. */
-  private static List<String> section(List<String> lines, String headingPrefix) {
-    List<String> section = new ArrayList<>();
-    boolean inside = false;
-    for (String line : lines) {
-      if (line.startsWith("## ") || line.startsWith("### ")) {
-        inside = line.startsWith(headingPrefix);
-      } else if (inside) {
-        section.add(line);
-      }
-    }
-    return section;
-  }
-
   private static SortedSet<String> requirementRows(List<String> section) {
     SortedSet<String> numbers = new TreeSet<>(BY_NUMBER);
     for (String line : section) {
@@ -287,10 +267,6 @@ class TraceabilityTest {
       }
     }
     return numbers;
-  }
-
-  private static List<String> cells(String row) {
-    return Arrays.stream(CELL_SEPARATOR.split(row)).skip(1).map(String::strip).toList();
   }
 
   private static Set<String> requirementsIn(String cell) {

@@ -19,6 +19,18 @@ spring:
         options: "-c lock_timeout=5s -c idle_in_transaction_session_timeout=30s"
         # Keeps PostgreSQL's DETAIL, which quotes row values, out of exception messages.
         logServerErrorDetail: false
+  jackson:
+    # Every behavior the API's JSON relies on is set here, never left to a default of Spring Boot or
+    # Jackson. A resource writes an absent value as null; a problem document leaves it out, as its
+    # own type declares.
+    default-property-inclusion: always
+    mapper:
+      # Members in the order a type declares them, as the design's examples show; Jackson 3 would
+      # sort them by name.
+      sort-properties-alphabetically: false
+    datatype:
+      datetime:
+        write-dates-as-timestamps: false
   jpa:
     open-in-view: false
     hibernate:
@@ -45,6 +57,9 @@ logging:
   level:
     # It would log every SQL error again, with the row values PostgreSQL quotes.
     org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
+    # Tomcat would log an exception that leaves a filter again, without the request's id; the
+    # error page it forwards to logs it once.
+    "[org.apache.catalina.core.ContainerBase.[Tomcat].[localhost].[/].[dispatcherServlet]]": "OFF"
 
 bank:
   time-zone: Europe/Moscow

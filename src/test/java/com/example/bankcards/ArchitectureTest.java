@@ -1,5 +1,8 @@
 package com.example.bankcards;
 
+import static com.tngtech.archunit.lang.conditions.ArchConditions.haveSimpleNameEndingWith;
+import static com.tngtech.archunit.lang.conditions.ArchConditions.implement;
+import static com.tngtech.archunit.lang.conditions.ArchConditions.resideInAPackage;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
@@ -28,6 +31,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.webmvc.error.ErrorController;
+import org.springframework.web.bind.annotation.RestController;
 
 class ArchitectureTest {
 
@@ -126,6 +131,27 @@ class ArchitectureTest {
   @Test
   void packagesAreFreeOfCycles() {
     slices().matching(ROOT + ".(*)..").should().beFreeOfCycles().check(CLASSES);
+  }
+
+  @Test
+  void restControllersAreControllersOrTheErrorPage() {
+    classes()
+        .that()
+        .areAnnotatedWith(RestController.class)
+        .should(resideInAPackage(CONTROLLER).and(haveSimpleNameEndingWith("Controller")))
+        .orShould(resideInAPackage(EXCEPTION).and(implement(ErrorController.class)))
+        .because("the HTTP adapter is the controller package; only the error page lives apart")
+        .check(CLASSES);
+  }
+
+  @Test
+  void noClassReadsTheDatabaseDriversOwnTypes() {
+    noClasses()
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("org.postgresql..")
+        .because("only the constraint translator, when it arrives, reads PostgreSQL's own error")
+        .check(CLASSES);
   }
 
   @Test

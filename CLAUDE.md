@@ -115,6 +115,9 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Testcontainers 2 renamed its modules: `org.testcontainers:testcontainers-postgresql` and `testcontainers-junit-jupiter`.
 - Testcontainers reads `name:tag@sha256:…` as a repository named `name:tag` and refuses it as a substitute for `name`; the test configuration drops the tag and keeps the digest.
 - Jackson 3 moved databind to `tools.jackson.*`; its annotations stay in `com.fasterxml.jackson.annotation`.
+- Jackson 3 sorts a class's properties alphabetically by default (record components keep their order); `application.yml` turns it off, and a test checks the order on a class, not a record.
+- Spring 7's `ProblemDetail` leaves `type` out unless it is set; the error boundary sets `about:blank` itself.
+- An exception that leaves a filter is logged again by Tomcat's `dispatcherServlet` logger, without the request id, and `ResponseEntityExceptionHandler` logs a rejected method at WARN; both are silenced, so an error is logged once, at the boundary.
 - springdoc's versions do not follow Boot's minor lines: even a patch release can be built on a newer Boot minor. Before merging a springdoc update, read the Boot version its parent POM names; one built on a newer Boot minor waits for that Boot update.
 - ArchUnit bans `java.util.Date`: issue tokens through Spring Security's `JwtEncoder` and `JwtClaimsSet` (`Instant`), never Nimbus's own `JWTClaimsSet` (`Date`).
 - `archunit-junit5` is built for JUnit Platform 1.x; Spring Boot 4.1 brings JUnit 6. Use `com.tngtech.archunit:archunit` and call `rule.check(classes)` from Jupiter tests (design §9.1).
@@ -126,6 +129,7 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - `DaoAuthenticationProvider` checks a disabled user before the password. The status check belongs in the post-authentication checks (design §5.1).
 - `PasswordEncoderFactories.createDelegatingPasswordEncoder()` fixes the BCrypt cost at 10; assemble `DelegatingPasswordEncoder` by hand (design §5.1).
 - Without a `JwtDecoder`, Spring Boot creates an in-memory user and logs its generated password; exclude `UserDetailsServiceAutoConfiguration` (design §11.2).
+- pgjdbc's root package `org.postgresql` carries a Checker Framework `@DefaultQualifier`, and the driver brings `checker-qual` only at runtime: main code that names a type of that package itself (`PGProperty`, `PGConnection`), or writes a fully qualified `org.postgresql…` name in an expression, makes javac warn "unknown enum constant …TypeUseLocation", which `-Werror` fails. The constraint translator imports only `org.postgresql.util` (`PSQLException`, `ServerErrorMessage`, `PSQLState`), which compiles cleanly.
 - Hibernate parses constraint names from English message text. Read `PSQLException.getServerErrorMessage().getConstraint()` instead (design §4.4).
 - Hibernate 7.4 reports a lock timeout or a deadlock as one of several subclasses depending on the transaction's state. Handle `ConcurrencyFailureException`, never one subclass (design §6.4).
 - Hibernate renders `PESSIMISTIC_WRITE` on PostgreSQL as `FOR NO KEY UPDATE`.

@@ -23,4 +23,13 @@
   <Match>
     <Bug pattern="CRLF_INJECTION_LOGS"/>
   </Match>
+  <!--
+    The error page answers every method, since the container's error dispatch keeps the method of
+    the request that failed; a page limited to GET would leave a failed POST without its answer. It
+    changes nothing, so there is nothing to forge across sites.
+  -->
+  <Match>
+    <Class name="com.example.bankcards.exception.ProblemErrorController"/>
+    <Bug pattern="SPRING_CSRF_UNRESTRICTED_REQUEST_MAPPING"/>
+  </Match>
 </FindBugsFilter>
