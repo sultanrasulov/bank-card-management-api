@@ -150,5 +150,6 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - The actionlint release that `ci.yml` pins does not know the `ubuntu-26.04` label; `.github/actionlint.yaml` declares it until a release does.
 - zizmor audits `.github/dependabot.yml` as well as the workflow: an ecosystem without a `cooldown` of at least seven days is a finding, and `lint` fails on it.
 - `pre-commit autoupdate --freeze` takes the newest tag on a hook's default branch and misses a newer one cut on a side branch, as gitleaks's latest release is; pin such a tag's commit by hand.
+- A local rebuild takes the runtime stage's `apk upgrade` layer from the cache, so a local image keeps the Alpine packages of its first build until the base image changes, while CI builds without a cache; rebuild with `docker compose build --no-cache app` before scanning an image locally.
 - CodeQL's default setup and a CodeQL workflow cannot run side by side; this repository uses the default setup (design §9.6).
 - In tests, PostgreSQL's `deadlock_timeout` must stay under the test `lock_timeout`, or the deadlock test meets a lock timeout instead (design §10.2).

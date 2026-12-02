@@ -15,6 +15,9 @@ RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -ntp package -Dmaven.test.skip
         extract --layers --launcher --destination /extracted
 
 FROM eclipse-temurin:21.0.13.1_2-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
+# Alpine publishes its security fixes before the base image is rebuilt with them; the image takes
+# them at build time, so a fix that exists never waits for the next base image.
+RUN apk upgrade --no-cache
 WORKDIR /app
 
 # From the layer that changes least to the one that changes with every commit.
