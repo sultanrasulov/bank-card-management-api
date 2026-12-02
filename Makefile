@@ -1,4 +1,4 @@
-.PHONY: verify fmt requirement
+.PHONY: verify fmt openapi requirement
 
 # Formatting, compilation with Error Prone and NullAway, unit and integration tests, ArchUnit,
 # SpotBugs with FindSecBugs, coverage thresholds.
@@ -7,6 +7,12 @@ verify:
 
 fmt:
 	./mvnw spotless:apply
+
+# Replaces docs/openapi.yaml with the specification the service serves, so a change of the API and
+# of its committed specification arrive in one commit.
+openapi:
+	./mvnw verify -Dit.test=OpenApiIT -Dopenapi.write=true -Dtest=none \
+		-Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true -Dspotbugs.skip=true
 
 # Every test tagged with one requirement, for example: make requirement R=R11. The coverage
 # thresholds would fail on a subset of the tests, so they are skipped. A run of zero tests fails:

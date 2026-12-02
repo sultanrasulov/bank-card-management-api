@@ -119,6 +119,9 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Spring 7's `ProblemDetail` leaves `type` out unless it is set; the error boundary sets `about:blank` itself.
 - An exception that leaves a filter is logged again by Tomcat's `dispatcherServlet` logger, without the request id, and `ResponseEntityExceptionHandler` logs a rejected method at WARN; both are silenced, so an error is logged once, at the boundary.
 - springdoc's versions do not follow Boot's minor lines: even a patch release can be built on a newer Boot minor. Before merging a springdoc update, read the Boot version its parent POM names; one built on a newer Boot minor waits for that Boot update.
+- springdoc documents every `@RestController`, the `ErrorController` of `/error` too, as seven operations; that class carries `@Hidden`.
+- springdoc logs a WARN at every start unless `springdoc.api-docs.enabled` and `springdoc.swagger-ui.enabled` are set explicitly; `application.yml` sets both, since the documentation is served in every profile (design §8.1).
+- swagger-core's fluent setters (`description(…)`, `addProperty(…)`, …) return a raw `Schema`: a following call whose parameter is generic, such as `required(List<String>)`, `items(Schema<?>)` or `_enum(…)`, is an unchecked call, and assigning the result to a parameterized `Schema<…>` an unchecked conversion; `-Xlint:all -Werror` refuses both. Build schemas with the plain setters.
 - ArchUnit bans `java.util.Date`: issue tokens through Spring Security's `JwtEncoder` and `JwtClaimsSet` (`Instant`), never Nimbus's own `JWTClaimsSet` (`Date`).
 - `archunit-junit5` is built for JUnit Platform 1.x; Spring Boot 4.1 brings JUnit 6. Use `com.tngtech.archunit:archunit` and call `rule.check(classes)` from Jupiter tests (design §9.1).
 - An ArchUnit rule that finds no class fails (`failOnEmptyShould`). Add a rule with its first classes (design §11.1).

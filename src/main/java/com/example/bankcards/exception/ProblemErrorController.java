@@ -1,5 +1,6 @@
 package com.example.bankcards.exception;
 
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -13,8 +14,10 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * Renders the container's error page as problem+json: a fault in a filter or an error a filter
  * sends never reaches Spring MVC's advice. The status stays the one the container reports, and the
- * code follows it. The exception's message never reaches the document.
+ * code follows it. The exception's message never reaches the document. It renders failures of other
+ * requests and is no operation of the API, so the specification leaves it out.
  */
+@Hidden
 @RestController
 final class ProblemErrorController implements ErrorController {
 

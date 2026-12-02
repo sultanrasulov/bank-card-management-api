@@ -71,8 +71,7 @@ class SecurityIT {
     assertThat(health.get("status").asString()).isEqualTo("UP");
   }
 
-  // Until springdoc serves them, a documentation path answers 404; what matters here is that
-  // the chain lets it through.
+  // The chain lets them through; what they serve is checked with the specification.
   @ParameterizedTest
   @ValueSource(
       strings = {

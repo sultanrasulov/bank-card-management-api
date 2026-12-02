@@ -8,7 +8,7 @@ import org.springframework.http.HttpStatus;
  * written for people. A detail is written from its code, never from an exception's message, which
  * may quote a value the client sent.
  */
-enum ErrorCode {
+public enum ErrorCode {
   REQUEST_MALFORMED("request.malformed", HttpStatus.BAD_REQUEST, "The request could not be read"),
   REQUEST_NOT_FOUND("request.not_found", HttpStatus.NOT_FOUND, "No endpoint has this path"),
   REQUEST_METHOD_NOT_ALLOWED(
@@ -48,7 +48,7 @@ enum ErrorCode {
     return BY_STATUS.getOrDefault(status, INTERNAL);
   }
 
-  String code() {
+  public String code() {
     return code;
   }
 

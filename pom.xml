@@ -47,6 +47,8 @@
     <maven-site-plugin.version>3.22.0</maven-site-plugin.version>
     <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
     <nullaway.version>0.14.4</nullaway.version>
+    <!-- The latest release built on the Spring Boot minor above: springdoc does not follow Boot's lines. -->
+    <springdoc.version>3.2.0</springdoc.version>
     <spotbugs-maven-plugin.version>4.10.5.0</spotbugs-maven-plugin.version>
     <spotless-maven-plugin.version>3.12.0</spotless-maven-plugin.version>
   </properties>
@@ -79,6 +81,11 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webmvc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+      <version>${springdoc.version}</version>
     </dependency>
     <!-- Compile scope: the constraint translator reads PostgreSQL's own exception. -->
     <dependency>
