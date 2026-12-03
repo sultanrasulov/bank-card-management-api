@@ -95,6 +95,13 @@ class MoneyTest {
   }
 
   @Test
+  void plusUpToTheLargestIsAccepted() {
+    Money almostLargest = Money.parse("99999999999999999.98");
+
+    assertThat(almostLargest.plus(Money.parse("0.01"))).isEqualTo(Money.parse(LARGEST));
+  }
+
+  @Test
   void plusAboveTheLargestIsADefect() {
     Money largest = Money.parse(LARGEST);
 

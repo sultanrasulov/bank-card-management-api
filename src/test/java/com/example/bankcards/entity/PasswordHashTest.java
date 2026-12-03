@@ -22,6 +22,7 @@ class PasswordHashTest {
   @Test
   void theTextFormShowsNoPartOfTheHash() {
     assertThat(new PasswordHash(HASH).toString()).doesNotContain("bcrypt", "$2a", "abc");
+    assertThat(new PasswordHash(HASH)).hasToString("PasswordHash[hidden]");
   }
 
   @ParameterizedTest
