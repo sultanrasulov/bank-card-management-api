@@ -32,7 +32,7 @@ class SchemaIT {
 
   private static final String USER_ID = "0190a8f2-7c3e-7b1a-9d4e-2f6a8b0c1d2e";
   private static final String CARD_ID = "0190a8f2-7c3e-7b1a-9d4e-2f6a8b0c1d2f";
-  private static final String IDEMPOTENCY_KEY = "0190a8f2-7c3e-7b1a-9d4e-2f6a8b0c1d30";
+  private static final String IDEMPOTENCY_UUID = "0190a8f2-7c3e-7b1a-9d4e-2f6a8b0c1d30";
   private static final String LATER = "2026-12-03T10:00:00Z";
   private static final String EARLIER = "2026-12-03T09:00:00Z";
 
@@ -135,7 +135,7 @@ class SchemaIT {
             "uq_cards_idempotency_key",
             card.replace(
                     "gen_random_uuid(), %s, %s, %s, %s,",
-                    "'" + IDEMPOTENCY_KEY + "', %s, %s, %s, %s,")
+                    "'" + IDEMPOTENCY_UUID + "', %s, %s, %s, %s,")
                 .formatted(valid45, "'7899'", "'2030-02-01'", "'ACTIVE'", "100", "100", "null")),
         Arguments.of(
             "uq_card_number_hashes_number_hash",
@@ -261,7 +261,7 @@ class SchemaIT {
             + " ?::numeric, ?::timestamptz, ?::timestamptz, 0)",
         id,
         USER_ID,
-        IDEMPOTENCY_KEY,
+        IDEMPOTENCY_UUID,
         ciphertext,
         lastFour,
         expiry,

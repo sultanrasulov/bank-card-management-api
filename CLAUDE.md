@@ -153,6 +153,7 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Compose interpolates `${…}` from the shell and `.env`, never from an `env_file`; `env_file` with `required: false` needs Compose 2.24 (design §7.1, §9.3).
 - Docker sends `SIGKILL` 10 seconds after `SIGTERM` by default; `stop_grace_period: 30s` covers the 20-second shutdown phase. A JVM stopped cleanly by `SIGTERM` exits with 143, not 0 (design §7.4).
 - Never create `compose.override.yaml`: Compose merges it automatically and would change a reviewer's `docker compose up`.
+- gitleaks's `generic-api-key` rule flags a quoted value of some length and entropy, a UUID too, assigned to a name with `key`, `token`, `secret`, `password`, `credential`, `auth` or `api`: name a test constant otherwise. A finding stays in the history CI scans; only its fingerprint in `.gitleaksignore` lifts it, never a general exclusion (design §7.1).
 - gitleaks in Docker under a user other than the checkout's owner scans nothing and passes: git refuses the repository as dubious ownership. CI runs it with `--user "$(id -u):$(id -g)"`.
 - Dependabot updates no image in a workflow (`docker run`, `docker://`); actionlint's and gitleaks's images in `ci.yml` are updated by hand (design §9.6).
 - The actionlint release that `ci.yml` pins does not know the `ubuntu-26.04` label; `.github/actionlint.yaml` declares it until a release does.
