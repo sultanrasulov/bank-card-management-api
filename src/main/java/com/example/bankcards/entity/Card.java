@@ -108,6 +108,103 @@ public class Card {
         new IssuedAt(now));
   }
 
+  /**
+   * The state, unless the expiry date has passed on {@code today}: then expired, over blocked too.
+   */
+  public CardStatus status(LocalDate today) {
+    if (expiryDate.isExpiredOn(today)) {
+      return CardStatus.EXPIRED;
+    }
+    // Exhaustive, so a new state does not compile until it names its status.
+    return switch (state) {
+      case ACTIVE -> CardStatus.ACTIVE;
+      case BLOCKED -> CardStatus.BLOCKED;
+    };
+  }
+
+  public void block(LocalDate today) {
+    if (status(today) != CardStatus.ACTIVE) {
+      throw new DomainException(DomainCode.CARD_NOT_ACTIVE);
+    }
+    this.state = CardState.BLOCKED;
+  }
+
+  public void activate(LocalDate today) {
+    if (status(today) != CardStatus.BLOCKED) {
+      throw new DomainException(DomainCode.CARD_NOT_BLOCKED);
+    }
+    this.state = CardState.ACTIVE;
+  }
+
+  /**
+   * Every check of a debit, with no change, so a transfer checks both cards before it moves money.
+   */
+  public void requireDebitable(Money amount, LocalDate today) {
+    requireMovable(amount, today);
+    if (amount.compareTo(balance) > 0) {
+      throw new DomainException(DomainCode.INSUFFICIENT_FUNDS);
+    }
+  }
+
+  /**
+   * Every check of a credit, with no change; the limit is asked, never reached by a failing sum.
+   */
+  public void requireCreditable(Money amount, LocalDate today) {
+    requireMovable(amount, today);
+    if (!balance.canAdd(amount)) {
+      throw new DomainException(DomainCode.BALANCE_LIMIT_EXCEEDED);
+    }
+  }
+
+  public void debit(Money amount, LocalDate today) {
+    requireDebitable(amount, today);
+    this.balance = balance.minus(amount);
+  }
+
+  public void credit(Money amount, LocalDate today) {
+    requireCreditable(amount, today);
+    this.balance = balance.plus(amount);
+  }
+
+  /**
+   * Closes the card in any status once its balance is zero. A closed card is never loaded for an
+   * operation, so closing one again is a defect.
+   */
+  public void close(Instant now) {
+    if (closedAt != null) {
+      throw new IllegalStateException("The card is already closed");
+    }
+    ClosedAt closed = new ClosedAt(now);
+    if (closed.isBefore(issuedAt)) {
+      throw new IllegalArgumentException("A card cannot close before its issue");
+    }
+    if (!balance.isZero()) {
+      throw new DomainException(DomainCode.CARD_HAS_BALANCE);
+    }
+    this.closedAt = closed;
+  }
+
+  /**
+   * Whether a request repeats the one that issued this card: the same cardholder and initial
+   * balance, and no expiry date or the same one.
+   */
+  public boolean sameIssue(
+      UserId cardholderId, Money initialBalance, @Nullable ExpiryDate expiryDate) {
+    return this.cardholderId.equals(cardholderId)
+        && this.initialBalance.equals(initialBalance)
+        && (expiryDate == null || this.expiryDate.equals(expiryDate));
+  }
+
+  // An amount is checked before the card, as the request's own fault comes first.
+  private void requireMovable(Money amount, LocalDate today) {
+    if (!amount.isPositive()) {
+      throw new DomainException(DomainCode.NON_POSITIVE_TRANSFER_AMOUNT);
+    }
+    if (status(today) != CardStatus.ACTIVE) {
+      throw new DomainException(DomainCode.CARD_NOT_ACTIVE);
+    }
+  }
+
   public boolean isHeldBy(UserId userId) {
     return cardholderId.equals(userId);
   }

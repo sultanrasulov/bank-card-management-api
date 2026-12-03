@@ -1,6 +1,7 @@
 package com.example.bankcards.repository;
 
 import static com.example.bankcards.Builders.NOW;
+import static com.example.bankcards.Builders.TODAY;
 import static com.example.bankcards.Builders.aCard;
 import static com.example.bankcards.Builders.aUser;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -10,10 +11,12 @@ import com.example.bankcards.StatementRecorder;
 import com.example.bankcards.entity.Card;
 import com.example.bankcards.entity.CardId;
 import com.example.bankcards.entity.CardState;
+import com.example.bankcards.entity.ClosedAt;
 import com.example.bankcards.entity.IssuedAt;
 import com.example.bankcards.entity.PasswordChangedAt;
 import com.example.bankcards.entity.RegisteredAt;
 import com.example.bankcards.entity.User;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -192,6 +195,34 @@ class MappingIT {
         .singleElement()
         .extracting(MappingIT::assignedColumns)
         .isEqualTo(List.of("password_changed_at", "password_hash", "role", "status", "version"));
+  }
+
+  @Test
+  @Tag("R6")
+  void aChangedCardIsUpdatedWithoutItsWriteOnceColumns() {
+    Card saved = cards.save(aCard(users.save(aUser().build())).build());
+    recorder.clear();
+
+    transaction.executeWithoutResult(
+        status -> cards.findById(saved.id()).orElseThrow(AssertionError::new).block(TODAY));
+
+    assertThat(recorder.statements())
+        .filteredOn(sql -> sql.startsWith("update"))
+        .singleElement()
+        .extracting(MappingIT::assignedColumns)
+        .isEqualTo(List.of("balance", "closed_at", "state", "version"));
+  }
+
+  @Test
+  void aClosedCardKeepsItsMomentOfClosing() {
+    Card saved = cards.save(aCard(users.save(aUser().build())).initialBalance("0").build());
+    Instant later = NOW.plusSeconds(60);
+
+    transaction.executeWithoutResult(
+        status -> cards.findById(saved.id()).orElseThrow(AssertionError::new).close(later));
+
+    assertThat(cards.findById(saved.id()).orElseThrow(AssertionError::new).closedAt())
+        .contains(new ClosedAt(later));
   }
 
   // The columns an UPDATE assigns, sorted, since their order is Hibernate's own.

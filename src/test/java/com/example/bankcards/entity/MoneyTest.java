@@ -102,6 +102,16 @@ class MoneyTest {
   }
 
   @Test
+  void whetherASumFitsIsAnsweredWithoutAnError() {
+    Money largest = Money.parse(LARGEST);
+
+    assertThat(Money.parse("99999999999999999.98").canAdd(Money.parse("0.01"))).isTrue();
+    assertThat(largest.canAdd(Money.ZERO)).isTrue();
+    assertThat(largest.canAdd(Money.parse("0.01"))).isFalse();
+    assertThat(largest.canAdd(largest)).isFalse();
+  }
+
+  @Test
   void plusAboveTheLargestIsADefect() {
     Money largest = Money.parse(LARGEST);
 

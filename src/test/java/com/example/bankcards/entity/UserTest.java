@@ -36,6 +36,8 @@ class UserTest {
     assertThat(user.status()).isEqualTo(UserStatus.ACTIVE);
     assertThat(user.registeredAt()).isEqualTo(new RegisteredAt(NOW));
     assertThat(user.passwordChangedAt()).isEqualTo(new PasswordChangedAt(NOW));
+    // No version until the first save: Spring Data reads it to tell a new user from a stored one.
+    assertThat(user.version()).isNull();
   }
 
   @Test

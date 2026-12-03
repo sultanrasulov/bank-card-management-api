@@ -37,13 +37,17 @@ public record Money(BigDecimal amount) implements Comparable<Money> {
     return new Money(new BigDecimal(text));
   }
 
+  /** Whether the sum stays within the largest amount; a check that never throws. */
+  public boolean canAdd(Money other) {
+    return amount.add(other.amount).compareTo(LARGEST) <= 0;
+  }
+
   /** The sum; a sum above the largest amount is a defect, since the card checks its limit first. */
   public Money plus(Money other) {
-    BigDecimal sum = amount.add(other.amount);
-    if (sum.compareTo(LARGEST) > 0) {
+    if (!canAdd(other)) {
       throw new IllegalArgumentException("The sum exceeds the largest amount");
     }
-    return new Money(sum);
+    return new Money(amount.add(other.amount));
   }
 
   /** The difference; a negative one is a defect, since the card checks its funds first. */
