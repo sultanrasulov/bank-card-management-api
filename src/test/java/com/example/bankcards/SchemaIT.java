@@ -1,11 +1,9 @@
 package com.example.bankcards;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -18,10 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.postgresql.util.PSQLException;
-import org.postgresql.util.ServerErrorMessage;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @IntegrationTest
@@ -233,15 +228,7 @@ class SchemaIT {
   }
 
   private String refusingConstraint(String statement) {
-    DataIntegrityViolationException refusal =
-        assertThatExceptionOfType(DataIntegrityViolationException.class)
-            .isThrownBy(() -> jdbc.execute(statement))
-            .actual();
-    assertThat(refusal.getMostSpecificCause()).isInstanceOf(PSQLException.class);
-    ServerErrorMessage message =
-        Objects.requireNonNull(
-            ((PSQLException) refusal.getMostSpecificCause()).getServerErrorMessage());
-    return String.valueOf(message.getConstraint());
+    return RefusingConstraint.of(() -> jdbc.execute(statement));
   }
 
   private void insertUser(
