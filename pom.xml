@@ -47,6 +47,8 @@
     <maven-site-plugin.version>3.22.0</maven-site-plugin.version>
     <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
     <nullaway.version>0.14.4</nullaway.version>
+    <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
+    <pitest-maven.version>1.30.2</pitest-maven.version>
     <!-- The latest release built on the Spring Boot minor above: springdoc does not follow Boot's lines. -->
     <springdoc.version>3.2.0</springdoc.version>
     <spotbugs-maven-plugin.version>4.10.5.0</spotbugs-maven-plugin.version>
@@ -112,6 +114,8 @@
       <artifactId>testcontainers-postgresql</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- The traceability test discovers the tests through the launcher, and PIT's JUnit plugin
+         takes it from the project rather than bringing its own. -->
     <dependency>
       <groupId>org.junit.platform</groupId>
       <artifactId>junit-platform-launcher</artifactId>
@@ -208,7 +212,7 @@
             <arg>--should-stop=ifError=FLOW</arg>
             <!-- NullAway's JSpecify mode reads type-use annotations from class files; JDK 21 needs this flag for it. -->
             <arg>-XDaddTypeAnnotationsToSymbol=true</arg>
-            <arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/target/generated-sources/.* -Xep:NullAway:ERROR -XepOpt:NullAway:OnlyNullMarked=true -XepOpt:NullAway:JSpecifyMode=true</arg>
+            <arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/target/generated-sources/.* -Xep:NullAway:ERROR -XepOpt:NullAway:OnlyNullMarked=true -XepOpt:NullAway:JSpecifyMode=true -XepOpt:NullAway:ExternalInitAnnotations=jakarta.persistence.Entity</arg>
           </compilerArgs>
           <annotationProcessorPaths>
             <path>
@@ -360,6 +364,33 @@
             </goals>
           </execution>
         </executions>
+      </plugin>
+
+      <!-- Mutation testing of the domain, run by make mutation: a report, outside verify. -->
+      <plugin>
+        <groupId>org.pitest</groupId>
+        <artifactId>pitest-maven</artifactId>
+        <version>${pitest-maven.version}</version>
+        <dependencies>
+          <dependency>
+            <groupId>org.pitest</groupId>
+            <artifactId>pitest-junit5-plugin</artifactId>
+            <version>${pitest-junit5-plugin.version}</version>
+          </dependency>
+        </dependencies>
+        <configuration>
+          <targetClasses>
+            <param>com.example.bankcards.entity.*</param>
+          </targetClasses>
+          <targetTests>
+            <param>com.example.bankcards.entity.*Test</param>
+          </targetTests>
+          <timestampedReports>false</timestampedReports>
+          <outputFormats>
+            <format>HTML</format>
+            <format>XML</format>
+          </outputFormats>
+        </configuration>
       </plugin>
 
       <plugin>

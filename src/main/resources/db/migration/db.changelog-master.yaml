@@ -1,2 +1,11 @@
 # Includes one file per change, in order: NNNN-<what>.yaml.
-databaseChangeLog: []
+databaseChangeLog:
+  - include:
+      file: 0001-create-users.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: 0002-create-cards.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: 0003-create-card-number-hashes.yaml
+      relativeToChangelogFile: true

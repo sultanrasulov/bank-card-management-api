@@ -1,0 +1,2 @@
+# A test fixture: the UUID of an idempotency key, no secret.
+19e6b576984d1c913fb62900e67d345d5e3c979d:src/test/java/com/example/bankcards/SchemaIT.java:generic-api-key:40

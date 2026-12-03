@@ -196,18 +196,18 @@ Every value object is an immutable `record` that validates itself in its constru
 
 | Type | Rules |
 |---|---|
-| `UserId`, `CardId`, `TransferId`, `CardBlockRequestId` | Wrap a `UUID`; reject `null` and the nil UUID (shared helper `Ids`); implement `Serializable`, as JPA requires of a primary key class. The application service creates them (UUID version 7); the domain never generates an identifier. How they map is settled by the first test of phase 2 (§2.8) |
+| `UserId`, `CardId`, `TransferId`, `CardBlockRequestId` | Wrap a `UUID`; reject `null` and the nil UUID (shared helper `Ids`); implement `Serializable`, as JPA requires of a primary key class. The application service creates them (UUID version 7); the domain never generates an identifier. They map as basic types of Hibernate (§2.8, #152) |
 
 **Values**
 
 | Type | Holds | Rules and behavior |
 |---|---|---|
-| `Money` | `BigDecimal`, scale 2 | `parse(String)` accepts only the text form `PATTERN`, `^\d{1,17}(\.\d{1,2})?$`, and then the rules below, so the API's validation and its documented pattern come from this type. Not negative and at most `99 999 999 999 999 999.99`, the largest value `NUMERIC(19,2)` holds, so an oversized amount is a 400, never a database error; at most two fraction digits, never rounded (`10.005` is invalid); `plus` (a result above the maximum is an error), `minus` (a negative result is an error), `isZero`, `isPositive`, comparison. The currency is implied (RUB) |
-| `CardNumber` | 16 digits | Format and Luhn check digit; `generate(bin, random)` draws the digits after the bank's prefix and appends the check digit, so the Luhn rule lives in this one type; `lastFour()`, `masked()`. `toString()` returns the mask, so a card number cannot reach a log by accident |
+| `Money` | `BigDecimal`, scale 2 | `parse(String)` accepts only the text form `PATTERN`, `^\d{1,17}(\.\d{1,2})?$`, and then the rules below, so the API's validation and its documented pattern come from this type. Not negative and at most `99 999 999 999 999 999.99`, the largest value `NUMERIC(19,2)` holds, so an oversized amount is a 400, never a database error; at most two fraction digits, never rounded (`10.005` is invalid); `plus` and `minus`, whose result outside that range is a defect (#148), since `Card` checks the balance limit and the funds before it adds or subtracts; `isZero`, `isPositive`, comparison. The currency is implied (RUB) |
+| `CardNumber` | 16 digits | Format and Luhn check digit; `generate(bin, random)` draws the digits after the bank's prefix and appends the check digit, so the Luhn rule lives in this one type; `lastFour()`, `masked()`. `toString()` returns the mask, so a card number cannot reach a log by accident. A number out of rule is a defect (#148): no client sends one, and one comes only from the generator or a decryption |
 | `ExpiryDate` | `YearMonth` | `isExpiredOn(LocalDate)`; `defaultFor(issueDate)` is the issue month plus four years |
 | `Username` | string | Normalized to lower case with `Locale.ROOT` (a locale-sensitive conversion turns `I` into a dotless `ı` under a Turkish locale), then 3 to 50 characters from `[a-z0-9._-]`. `Admin` and `admin` are the same user; the login normalizes through the same type |
 | `IdempotencyKey` | `UUID` | Rejects `null` and the nil UUID. Chosen by the client; unique among cards, and unique per cardholder among transfers |
-| `PasswordHash` | string | Not blank. `toString()` hides the value. The domain never hashes or compares passwords; the security adapter does |
+| `PasswordHash` | string | Not blank; a blank one is a defect (#148), since only the security adapter's encoder makes one. `toString()` hides the value. The domain never hashes or compares passwords; the security adapter does |
 
 **Event times**: one type per business event, so one moment cannot be assigned to another.
 
@@ -256,7 +256,7 @@ So the application service loads the owner with `LockModeType.OPTIMISTIC_FORCE_I
 | `register(id, username, passwordHash, role, now)` | valid value objects; sets `registeredAt` and `passwordChangedAt` from `now` | invalid |
 | `issueCard(cardId, idempotencyKey, number, expiryDate?, initialBalance, now, today)` returns `Card` | role is `USER`; status is `ACTIVE` | conflict (`CardholderNotCustomer`, `CardholderNotActive`) |
 | `changeRole(role)` | — sets the value; the same role again changes nothing | — |
-| `changePassword(passwordHash, now)` | — sets the value and `passwordChangedAt` | — |
+| `changePassword(passwordHash, now)` | `now` not before `passwordChangedAt`; sets the value and `passwordChangedAt` | defect |
 | `suspend()` | status is `ACTIVE` | conflict |
 | `reactivate()` | status is `SUSPENDED` | conflict |
 
@@ -300,7 +300,7 @@ Suspending a user does not touch their cards; an admin can still manage them.
 | `debit(amount, today)` | runs `requireDebitable` first, then changes the balance | as `requireDebitable` |
 | `credit(amount, today)` | runs `requireCreditable` first, then changes the balance | as `requireCreditable` |
 | `requestBlock(blockRequestId, requester, now, today)` returns `CardBlockRequest` | the requester holds the card; status is `ACTIVE` | not found (`CardNotFound`) for another user's card; conflict (`CardNotActive`) |
-| `close(now)` | not closed; balance is zero; `now` not before `issuedAt`. Any status | conflict (`CardHasBalance`) |
+| `close(now)` | not closed; balance is zero; `now` not before `issuedAt`. Any status | conflict (`CardHasBalance`); defect for a closed card or a `now` before `issuedAt` |
 | `sameIssue(cardholderId, initialBalance, expiryDate?)` | — true when the cardholder and the initial balance are equal and the expiry date is absent or equal: the request repeats the one that issued the card | — |
 | `isHeldBy(UserId)` | — | — |
 
@@ -382,9 +382,9 @@ A transfer changes two aggregates in one transaction. That breaks the "one aggre
 |---|---|---|
 | `submit(id, cardId, requestedBy, now)`, package-private, called only by `Card.requestBlock` | — the card has checked its holder and status | — |
 | `status()` | — returns `PENDING` without a decision, otherwise the decision's outcome | — |
-| `approve(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`) |
-| `reject(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`) |
-| `cancel(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`) |
+| `approve(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`); defect for a `now` before `requestedAt` |
+| `reject(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`); defect for a `now` before `requestedAt` |
+| `cancel(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`); defect for a `now` before `requestedAt` |
 
 - One pending request per card. This rule needs the repository, so the application service checks it before `requestBlock`, and a partial unique index on pending requests guards against a race (§6).
 - `approve`, `reject` and `cancel` record the decision through one private method, `decide(outcome, adminId, now)`.
@@ -422,11 +422,11 @@ Two threats, each closed by its own layers:
 
 | Rule | How it holds |
 |---|---|
-| A write-once field has exactly one writer | ArchUnit, on bytecode: every field of type `*Id`, `IdempotencyKey`, `EventTime`, `CardNumber`, `ExpiryDate` or `Username`, and `lastFour` and `initialBalance`, is written by exactly one method of its class (a factory or an event method) |
-| An event time is made only by its event | ArchUnit: `new IssuedAt(…)` is called only in `Card.issue`, `new ClosedAt(…)` only in `Card.close`, `new PasswordChangedAt(…)` only in `User.register` and `User.changePassword`, and so on for every `EventTime`; converters and tests are exempt |
+| A write-once field has exactly one writer | ArchUnit, on bytecode: every field of type `*Id`, `IdempotencyKey`, `EventTime`, `CardNumber`, `ExpiryDate` or `Username`, and `lastFour` and `initialBalance`, has no second writer: at most one method or constructor of its class writes it, the private constructor its factory calls or its event method. A field initializer counts as a write in every constructor. That the one writer exists is shown by NullAway for a field set at creation and by the unit test of its event method for one set later. `passwordChangedAt` is the one exception: `register` sets it and every `changePassword` sets it again (#80) |
+| An event time is made only by its event | ArchUnit: `new IssuedAt(…)` is called or referenced (`IssuedAt::new`) only in `Card.issue`, `new ClosedAt(…)` only in `Card.close`, `new PasswordChangedAt(…)` only in `User.register` and `User.changePassword`, and so on for every `EventTime`; converters and tests are exempt |
 | A mutable field changes only through the aggregate's behavior | No setters; ArchUnit: fields in `entity` are written only by methods of their own class |
 | The domain stays plain Java | ArchUnit: classes in `entity`, `FundsTransfer` included, depend on no Spring type; `jakarta.persistence` and `org.hibernate.annotations` are allowed |
-| The single writer cannot run twice | State checks: closing a closed card or deciding a decided request is a conflict |
+| The single writer cannot run twice | State checks: deciding a decided request is a conflict; closing a closed card is a defect (#148), since no query returns a closed card (§6.4) |
 | A refused operation leaves nothing half-done | `FundsTransfer` checks everything before the first change (§2.3); every domain error is unchecked and rolls the whole use case back (§2.7); a unit test and an integration test pin a refused credit |
 | A field fixed at creation never reaches an `UPDATE` | `@Column(updatable = false)` on `id`, `username`, `registeredAt`, `cardholderId`, `number`, `lastFour`, `expiryDate`, `initialBalance`, `issuedAt`, `idempotencyKey`, `executedAt`, `cardId`, `requestedBy`, `requestedAt`. Forbidden on `closedAt` and `decision`: they are written by an `UPDATE` after creation |
 | Invalid combinations cannot be represented | `Decision` exists whole or not at all; `EXPIRED` cannot be stored |
@@ -434,7 +434,7 @@ Two threats, each closed by its own layers:
 | Mapping to DTOs loses nothing silently | MapStruct with `unmappedTargetPolicy = ERROR` |
 | Last line of defense | Database constraints repeat the invariants (§6), for example `balance >= 0`, `closed_at >= issued_at`, `decided_at >= requested_at` |
 
-Every event time and every identifier reference maps through one abstract converter, so each concrete converter is three lines:
+Every event time maps through one abstract converter, so each concrete converter is three lines:
 
 ```java
 public abstract class EventTimeConverter<T extends EventTime> implements AttributeConverter<T, Instant> {
@@ -452,7 +452,7 @@ public final class IssuedAtConverter extends EventTimeConverter<IssuedAt> {
 }
 ```
 
-Hibernate must resolve `T` through the subclass; the first integration test of phase 2 checks it (§2.8).
+Hibernate must resolve `T` through the subclass; the first integration test of phase 2 checks it (§2.8). A typed identifier maps as a basic type of its own instead, the mapping §2.8 settles (#152).
 
 The limit, stated honestly: types stop an accident, not a deliberate unwrap. `new ClosedAt(issuedAt.value())` compiles. The constructor rule above confines it to the one writer, and a unit test per event method pins the writer itself: `close(now)` sets `closedAt` to exactly `now` and changes no other field.
 
@@ -471,9 +471,9 @@ Two values of one type side by side are a signal. References to different things
 
 ### 2.7 Errors
 
-Every domain error belongs to one category and carries a stable machine-readable `code`, for example `card.insufficient_funds`. Section 4 maps categories to HTTP statuses and problem+json.
+A domain error is one exception, the final class `DomainException`, which carries a value of the enumeration of domain codes. Each value holds a stable machine-readable `code`, for example `card.insufficient_funds`, and its category; the names below are those values (`CardNotActive` is `CARD_NOT_ACTIVE`). The exception's one constructor takes only that value: its message is the code, so it can quote no input, and it wraps no cause. Section 4 maps categories to HTTP statuses and problem+json (#148).
 
-Every domain error extends `DomainException`, which extends `RuntimeException`. Spring rolls a transaction back on unchecked exceptions only, so any domain error undoes the whole use case; a checked one could commit a half-done transfer. Two rules keep it so:
+`DomainException` extends `RuntimeException`. Spring rolls a transaction back on unchecked exceptions only, so any domain error undoes the whole use case; a checked one could commit a half-done transfer. Two rules keep it so:
 
 - ArchUnit: no class in `entity` declares or throws a checked exception, and every exception in `entity` extends `DomainException`;
 - an application service never catches an exception inside `@Transactional`; errors travel to the HTTP boundary (§4), which maps them. Catching goes wrong in one of two ways:
@@ -486,13 +486,13 @@ Every domain error extends `DomainException`, which extends `RuntimeException`. 
 
 | Category | When | Errors |
 |---|---|---|
-| **Invalid** | The input is wrong whatever the state | `Money`, `CardNumber`, `Username` out of rule; an expiry date in the past; `SameCardTransfer`; `NonPositiveTransferAmount` |
+| **Invalid** | The input is wrong whatever the state | `Money`, `Username` or an identifier out of rule; an expiry date in the past; `SameCardTransfer`; `NonPositiveTransferAmount` |
 | **Not found** | The object does not exist, is closed, **or belongs to someone else** | `CardNotFound`, `UserNotFound`, `TransferNotFound`, `BlockRequestNotFound` |
 | **Conflict** | The action is impossible in the current state | `CardNotActive`, `CardNotBlocked`, `InsufficientFunds`, `BalanceLimitExceeded`, `CardHasBalance`, `CardholderNotActive`, `CardholderNotCustomer`, `UserHoldsCards`, `DuplicateUsername`, `InvalidUserStatusTransition`, `LastActiveAdmin`, `SelfModification`, `PendingBlockRequestExists`, `BlockRequestAlreadyDecided`, `IdempotencyKeyReused` |
 
 A concurrent change that meets a stale version (§2.3, §2.8) is also a conflict: the request lost a race and may be retried.
 
-A broken time invariant (a close before the issue, a decision before the request) is a defect in the program, not a user error: `IllegalStateException`, which the API reports as 500.
+A broken time invariant (a close before the issue, a decision before the request) is a defect in the program, not a user error, and so is every error no client can cause (#148): a `CardNumber` out of rule, closing a closed card, a result of `Money.plus` or `Money.minus` outside its range, a blank `PasswordHash`. A defect is an `IllegalStateException` or an `IllegalArgumentException`, which the API reports as 500.
 
 ### 2.8 Technical fields
 
@@ -505,15 +505,16 @@ One rule covers all four aggregates, and the domain needs no Spring Data type to
 
 A conflicting version reaches the client as 409 (§4).
 
-Typed identifiers are the main technical bet of this model, so the **first integration test of phase 2** proves, on Hibernate 7 against PostgreSQL, that all of these work together:
+Typed identifiers are the main technical bet of this model, so the **first integration test of phase 2** proves, on Hibernate 7 against PostgreSQL, that all of these work together; a point whose classes arrive in a later phase is proved by the first test of that phase (#147):
 
 - one type in both roles: `UserId` is the identifier of `User` and a reference in `Card.cardholderId`;
 - references to other aggregates (`cardholderId: UserId`), and event times through `EventTimeConverter` subclasses;
 - derived queries (`findByCardholderId(UserId)`) and `Specification` filters on these fields;
 - sorting and paging by `id`;
 - `JpaRepository<Card, CardId>`;
-- MapStruct between typed identifiers and the `UUID` of the DTOs;
-- `persist` without an extra `SELECT` through the `null` version, `@Version` together with `@Immutable` on `Transfer`, and `OPTIMISTIC_FORCE_INCREMENT` on a read-only owner.
+- `persist` without an extra `SELECT` through the `null` version, and `OPTIMISTIC_FORCE_INCREMENT` on a read-only owner;
+- MapStruct between typed identifiers and the `UUID` of the DTOs, with the first mapper (phase 3);
+- `@Version` together with `@Immutable` on `Transfer`, with its first mapping (phase 5).
 
 The first point is the risky one. A type annotated `@Embeddable` is embedded wherever it appears, and an auto-applied converter never reaches an embeddable, so "`@EmbeddedId` in `User`, converter in `Card`" cannot both hold. The test tries the mappings in this order and keeps the first that passes every point:
 
@@ -522,6 +523,8 @@ The first point is the risky one. A type annotated `@Embeddable` is embedded whe
 | a | The identifier is a basic type everywhere: `@Id` with a converter or a registered Hibernate `JavaType`, and the same converter on references | One mapping for both roles. Both are Hibernate extensions (JPA forbids converters on `@Id`); whether Hibernate 7 accepts them is what the test finds out |
 | b | The identifier is embeddable everywhere: `@EmbeddedId` in its aggregate, `@Embedded` with `@AttributeOverride(name = "value", column = @Column(name = "cardholder_id"))` on references | Guaranteed by the JPA specification; only the references are wordier |
 | c | Plain `UUID` in the entities (§13) | The last resort |
+
+**Outcome (#152).** Mapping (a) holds, through a registered `JavaType`. Hibernate 7 takes no attribute converter on `@Id`: an auto-applied one is not applied there, and the identifier falls back to a serialized value (`Schema validation: wrong column type encountered in column [id] in table [cards]; found [uuid (Types#OTHER)], but expecting [bytea (Types#VARBINARY)]`); an explicit `@Convert` is refused (`'AttributeConverter' not allowed for attribute 'id' annotated '@jakarta.persistence.Id'`). One `JavaType` per typed identifier, `UserId`, `CardId` and `IdempotencyKey`, stores it as `uuid` and makes it a basic type wherever it appears, as an aggregate's identifier or as a reference. The types live in `repository` and reach Hibernate through the Java service loader (`META-INF/services/org.hibernate.boot.model.TypeContributor`), so `entity` names no Hibernate type and no converter of its own for an identifier.
 
 ### 2.9 Not modeled
 
@@ -538,9 +541,9 @@ One Maven module, one deployable service. The code lives in the starter's packag
 
 | Package | Role | Holds | May depend on (application packages; libraries where restricted) |
 |---|---|---|---|
-| `entity` | Domain model | The four aggregates, the value objects, the domain service `FundsTransfer`, the domain errors (`DomainException` and its categories, §2.7), and the converters that need nothing but the type they convert (`EventTimeConverter`, the identifier converters) | No application package. Libraries: the JDK, `jakarta.persistence`, `org.hibernate.annotations`, `org.jspecify.annotations` |
+| `entity` | Domain model | The four aggregates, the value objects, the domain service `FundsTransfer`, the domain error (`DomainException` and the enumeration of domain codes with their categories, §2.7), and the converters that need nothing but the type they convert (`EventTimeConverter` and its subclasses, and the converters of `Money`, `ExpiryDate`, `Username` and `PasswordHash`) | No application package. Libraries: the JDK, `jakarta.persistence`, `org.hibernate.annotations`, `org.jspecify.annotations` |
 | `service` | Application services | One class per area: users, cards, a cardholder's cards, transfers, block requests. Each public method is one use case and one transaction: it reads the clock, loads and locks through repositories, calls the domain and saves. Also the read models that need the business date (`CardView`) and the settings records the services need (`CardIssuingSettings`) | `entity`, `repository`, `util` |
-| `repository` | Persistence adapter | Spring Data repositories, their locking queries, and the converter that encrypts the card number, which needs a key | `entity`, `util` |
+| `repository` | Persistence adapter | Spring Data repositories, their locking queries, the Hibernate types of the typed identifiers (§2.8), and the converter that encrypts the card number, which needs a key | `entity`, `util` |
 | `controller` | HTTP adapter | REST controllers. A controller validates the request, turns its `UUID`s and amounts into typed identifiers and value objects, calls one service method and maps the result to a response | `service`, `dto`, `entity`, `security` |
 | `dto` | API contract | Request and response records with Bean Validation and OpenAPI annotations, the constraint annotations that build a value object (`@ValidMoney`) with their validators, and the MapStruct mappers between the records and the domain | `entity`, `service` (for `CardView`) |
 | `security` | Security adapter | The filter chain and its URL rules, issuing and decoding tokens, loading the user's role and status on every request (#12), the password encoder, the current user that controllers receive, the settings record of tokens (`TokenSettings`), and the filters of the HTTP boundary that run before the chain: the request context with its line per request (#90) and the request size (#92), registered by `config` | `entity`, `repository` |
@@ -886,7 +889,7 @@ PostgreSQL (#53), reached through Spring Data JPA and Hibernate; Liquibase owns 
 | Topic | Rule |
 |---|---|
 | Names | Tables in plural snake_case, set on every entity by `@Table(name = "cards")` and so on, since Spring Boot's default naming strategy would give the singular `card`; columns in snake_case, as that strategy maps the fields |
-| Constraint and index names | Always explicit, never generated: `pk_<table>`, `fk_<table>_<column>`, `uq_<table>_<columns>`, `ck_<table>_<rule>`, `ix_<table>_<columns>`. The unique names are part of the API contract (§4.4) |
+| Constraint and index names | Always explicit, never generated: `pk_<table>`, `fk_<table>_<column>`, `uq_<table>_<columns>`, `ck_<table>_<rule>`, `ix_<table>_<columns>`. The unique names are part of the API contract (§4.4). A `NOT NULL` is a property of its column, not a named constraint: PostgreSQL records it in `pg_constraint` (`contype = 'n'`) under a name it generates, such as `cards_balance_not_null` (#151) |
 | Identifiers | `uuid`, assigned by the service (UUID version 7, #26) |
 | Times | `timestamptz`, written from the shared `Clock` (§2.6); no column has a default |
 | Money | `numeric(19,2)` |
@@ -983,7 +986,7 @@ The hash is a lookup structure for one question, "is this number taken", not a p
 
 ### 6.5 Mapping
 
-- Identifiers, references and event times map through the converters of §2.5, and the typed-identifier mapping is settled by the first test of phase 2 (§2.8).
+- Event times map through the converters of §2.5; typed identifiers, as identifiers and as references, are basic types registered with Hibernate (§2.8, #152).
 - `Money` maps to `numeric(19,2)` and `ExpiryDate` to the first day of its month, each through a converter in `entity`; `CardNumber` maps to `number_ciphertext` through the encrypting converter in `repository` (§3.1).
 
 ### 6.6 Migrations
@@ -1008,9 +1011,9 @@ The hash is a lookup structure for one question, "is this number taken", not a p
 | `SPRING_DATASOURCE_URL` | `spring.datasource.url` | | The JDBC URL of PostgreSQL |
 | `SPRING_DATASOURCE_USERNAME` | `spring.datasource.username` | | |
 | `SPRING_DATASOURCE_PASSWORD` | `spring.datasource.password` | yes | Not blank |
-| `BANK_TOKEN_SIGNING_KEY` | `bank.token.signing-key` | yes | 32 bytes in base64url (§5.2) |
-| `BANK_CARD_ENCRYPTION_KEY` | `bank.card.encryption-key` | yes | 32 bytes in base64url (§5.4) |
-| `BANK_CARD_HASH_KEY` | `bank.card.hash-key` | yes | 32 bytes in base64url, different from the encryption key (§5.4) |
+| `BANK_TOKEN_SIGNING_KEY` | `bank.token.signing-key` | yes | A key, as below (§5.2) |
+| `BANK_CARD_ENCRYPTION_KEY` | `bank.card.encryption-key` | yes | A key, as below (§5.4) |
+| `BANK_CARD_HASH_KEY` | `bank.card.hash-key` | yes | A key, as below, whose bytes differ from the encryption key's (§5.4) |
 | `ADMIN_USERNAME` | `bank.admin.username` | | A valid `Username` (§2.2) |
 | `ADMIN_PASSWORD` | `bank.admin.password` | yes | 8 to 72 bytes in UTF-8 (§4.1), so a bootstrap cannot fail on the first hash |
 | `BANK_CARD_BIN` | `bank.card.bin` | | Six digits |
@@ -1019,7 +1022,8 @@ The hash is a lookup structure for one question, "is this number taken", not a p
 
 Settings with defaults in `application.yml`, each overridable the same way: `bank.token.ttl` (30 minutes, #25), `bank.time-zone` (`Europe/Moscow`, §2.6), `bank.card.max-number-attempts`, `bank.password.bcrypt-cost` (12, #86), and the throttle's limits and window (#81).
 
-- **Development secrets.** `docker compose up --build` works from a clean clone without any setup step, because Compose reads the committed `.env.example`, which holds a development-only value for every secret of the table except the database password; that one is the default of a variable in `docker-compose.yml`, shared by PostgreSQL and the service (§9.3). An optional `.env` overrides them all. The optional `.env` is an `env_file` entry with `required: false`, which needs Docker Compose 2.24 or later; the README states that version. The values look like what they are (`dev-only-…`), and the secret scanner allows `dev-only-…` values in `.env.example` and `docker-compose.yml` by explicit, narrow entries rather than by a general exclusion.
+- **Keys.** A key is 32 bytes in base64url without padding, 43 characters, in its one canonical spelling: encoding its decoded bytes gives back the same text. Java's decoder accepts padding and ignores the two spare bits of the last character, so without this rule one key could be written several ways. Keys are compared as bytes. `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` generates one (#150).
+- **Development secrets.** `docker compose up --build` works from a clean clone without any setup step, because Compose reads the committed `.env.example`, which holds a development-only value for every secret of the table except the database password; that one is the default of a variable in `docker-compose.yml`, shared by PostgreSQL and the service (§9.3). An optional `.env` overrides them all. The optional `.env` is an `env_file` entry with `required: false`, which needs Docker Compose 2.24 or later; the README states that version. The values look like what they are (`dev-only-…`). The secret scanner flags none of them; a value it flags that is no secret, such as a test fixture, is allowed by its fingerprint in `.gitleaksignore`, never by a general exclusion.
 - **The guard.** Outside the `dev` profile a check in `config` refuses to start when any secret of the table still holds a `dev-only-…` value, so a deployment cannot run on the published keys (#56).
 - **Secrets in memory** are bound as a type that hides its value (§5.5).
 - **Database sessions.** `lock_timeout` and `idle_in_transaction_session_timeout` (§6.4) are passed to the driver through `spring.datasource.hikari.data-source-properties.options`, not through the URL, so a deployment that sets its own `SPRING_DATASOURCE_URL` keeps them. The same properties set `logServerErrorDetail=false` (§7.2).
@@ -1219,7 +1223,7 @@ The README gives the raw command next to each target it mentions, so a reader wi
 
 - Ecosystems: `maven`, `docker` (the `Dockerfile`), `docker-compose`, `github-actions` and `pre-commit`.
 - Minor and patch updates of one ecosystem come as one grouped pull request; a major update comes alone. Every commit message starts with `chore(deps)`, as Conventional Commits require.
-- Major versions of `postgres` are ignored: a new major is a decision of §9.3 with a migration of the data, not an update. Minor versions of the Spring Boot parent are ignored too: moving to the next Boot minor is a decision of §9.1 (#144).
+- Major versions of `postgres` are ignored: a new major is a decision of §9.3 with a migration of the data, not an update. Minor versions of the Spring Boot parent are ignored too: moving to the next Boot minor is a decision of §9.1 (#144). So are major versions of `eclipse-temurin`: another Java major moves the base images and the release the build compiles for together, a decision of §9.1 (#149).
 - springdoc stays out of the Maven group and arrives in a pull request of its own: its releases do not follow Boot's minor lines, and one built on a newer Boot minor waits for that Boot update (#144).
 - Every ecosystem proposes a release only once it is seven days old (`cooldown`), so a release withdrawn soon after its publication, as a compromised one is, never reaches a pull request; security updates do not wait (#144).
 
@@ -1265,7 +1269,7 @@ Gathered from the sections that decided them, so none is lost in phase planning:
 | Area | Tests | Section |
 |---|---|---|
 | Domain | Every method's rules and errors; a refused credit leaves both balances unchanged in memory; an event method sets its time to exactly `now` and changes no other field | §2.3, §2.5 |
-| Mapping | The first test of phase 2: typed identifiers in both roles, converters, queries, paging, MapStruct, `persist` without an extra `SELECT`, `@Immutable` with `@Version`, forced increments | §2.8 |
+| Mapping | The first test of phase 2: typed identifiers in both roles, converters, queries, paging, `persist` without an extra `SELECT`, forced increments; MapStruct with the first mapper (phase 3) and `@Immutable` with `@Version` with the first `Transfer` (phase 5), #147 | §2.8 |
 | Atomicity | A refused credit and a refused approval leave nothing in the database, and no `Transfer` row | §2.3 |
 | Races | Promotion against issue, suspension against issue, close against a block request, two pending block requests, each held by the race gate and expecting its own conflict; two admins demoting each other, held after authorization and before the admins' rows are locked, one succeeding and the other getting `user.last_active_admin`; two issues and two transfers under one idempotency key | §2.3, §4.2, §10.2 |
 | Locks | A lock wait beyond `lock_timeout` and a deadlock both answer 409 | §6.4 |
@@ -1291,7 +1295,7 @@ JaCoCo merges the unit and the integration tests and fails `verify` below these 
 
 These are three JaCoCo `check` rules: one per package for `entity` and `service`, one for the bundle. The application class and the classes MapStruct generates are excluded; nothing else is. The bar is highest where the graded rules live and the tests are cheapest, and lower for adapters, whose remaining branches are mostly startup failures.
 
-**Mutation testing** reports, without a threshold, how many changes to `entity` the tests notice: PIT runs on that package alone through `make mutation`, outside `verify`. Coverage says the code ran; mutation testing says the tests would see it change. The PIT plugin for JUnit was last built against JUnit Platform 1.x and takes the launcher from the project, so whether it runs on JUnit 6 is checked with the first domain tests of phase 2; if it does not, PIT moves to §13 instead.
+**Mutation testing** reports, without a threshold, how many changes to `entity` the tests notice: PIT runs on that package alone through `make mutation`, outside `verify`. Coverage says the code ran; mutation testing says the tests would see it change. The PIT plugin for JUnit was last built against JUnit Platform 1.x and takes the launcher from the project; it runs on JUnit 6 with the one the traceability test already needs (#155).
 
 ### 10.5 Conventions
 
@@ -1321,7 +1325,7 @@ The design is complete before any code; the code arrives in phases, each a verti
 |---|---|---|---|---|
 | 0 | `docs/design` | This document and `CLAUDE.md` | — | delivered |
 | 1 | `feature/walking-skeleton` | The build with every gate of §9.1; the `Dockerfile`, Compose, the `Makefile`, the CI workflow, Dependabot and pre-commit; an empty Liquibase changelog; `/actuator/health`; the filter chain with the public paths of §5.3 and everything else denied, 401 and 403 already as problem+json (#63), and Spring Boot's generated user switched off (`UserDetailsServiceAutoConfiguration` excluded), so no generated password is logged (§7.2); the error boundary with problem+json for the framework's errors and the `ErrorController`; the request context and logging of §7; configuration binding with its startup checks; the ArchUnit rules that already apply; the traceability test, the specification comparison and Swagger UI; a README that starts the stack and the smoke job that runs it | R15 (first codes), R17, R18, R19, R20, R21, R23, R24 | delivered |
-| 2 | `feature/domain-model` | `User` and `Card` with their value objects, event times and errors; their mapping, the card number's cipher and keyed hash, and the migrations of `users`, `cards` and `card_number_hashes`; the domain's unit tests | R1, R2, R3, R16 (card number), R22 | planned |
+| 2 | `feature/domain-model` | `User` and `Card` with their value objects, event times and errors; their mapping, the card number's cipher and keyed hash, and the migrations of `users`, `cards` and `card_number_hashes`; the domain's unit tests | R1, R2, R3, R16 (card number), R22 | delivered |
 | 3 | `feature/auth-and-users` | Login, tokens and their checks, the roles and the paths `/me` and `/admin`, the bootstrap of the first admin, the throttle, the audit log; user management under `/admin/users` and the own password under `/me/password` | R4, R5, R7, R16 (passwords) | planned |
 | 4 | `feature/cards` | Issuing with its idempotency key, the admin's lists and actions, the cardholder's cards with search and pages, closing | R6, R8, R9, R12, R13, R14 | planned |
 | 5 | `feature/transfers` | `Transfer` and `FundsTransfer`, its migration, `POST /me/transfers` with its idempotency key and the receipt by id | R11 | planned |
@@ -1342,10 +1346,12 @@ R25 holds from the first push: the repository is public (§12).
 | 1 | The first FindSecBugs findings and the suppressions they need, each with its reason | §9.1 |
 | 2 | The first integration test: the typed-identifier mapping, tried in the order (a), (b), (c) | §2.8 |
 | 2 | Whether PIT runs on JUnit 6 | §10.4 |
+| 3 | The first mapper: MapStruct between typed identifiers and `UUID` (#147) | §2.8 |
 | 3 | Two admins demoting each other at once: both held by the race gate after authorization, before the admins' rows are locked; one succeeds, the other gets `user.last_active_admin` | §2.3, §10.3 |
 | 4 | The races of promotion and suspension against issue, and of two issues under one key | §2.3, §10.2 |
 | 5 | The atomicity of a refused credit in the database, and two transfers under one key | §2.3, §4.2 |
 | 5 | The lock timeout and the deadlock, once a transfer first locks rows | §6.4, §10.3 |
+| 5 | The first mapping of `Transfer`: `@Version` together with `@Immutable` (#147) | §2.8 |
 | 6 | The races of close against a block request and of two pending block requests | §2.3, §10.2 |
 | 7 | Every rule of §3.4 is in the build, since a rule left out by its phase fails nothing | §3.4, §11.1 |
 
@@ -1377,8 +1383,8 @@ No table of requirements and tests is kept by hand.
 
 Conditions under which a decision is revisited, and what changes then. None of them holds for the assignment; each is written down so that the change, when it comes, is already understood.
 
-- **Typed identifiers do not map on Hibernate 7** (neither mapping (a) nor (b) of §2.8 passes the first integration test of phase 2): entities store plain `UUID`, and their accessors and domain method signatures convert at the entity boundary, so services keep the typed identifiers. The repositories become `JpaRepository<Card, UUID>`, since the identifier parameter must equal the entity's identifier type; typed identifiers survive there only in default methods that unwrap them. The mix-up protection of `requestBlock(…)` and `FundsTransfer.execute(…)` stays, because it lives in the signatures.
-- **PIT does not run on JUnit 6** (checked in phase 2, §10.4): mutation testing waits for a PIT JUnit plugin built for JUnit Platform 6, and `make mutation` is removed until then.
+- **Typed identifiers stop mapping** (a Hibernate release refuses the basic types of #152, and mapping (b) of §2.8 fails too): entities store plain `UUID`, and their accessors and domain method signatures convert at the entity boundary, so services keep the typed identifiers. The repositories become `JpaRepository<Card, UUID>`, since the identifier parameter must equal the entity's identifier type; typed identifiers survive there only in default methods that unwrap them. The mix-up protection of `requestBlock(…)` and `FundsTransfer.execute(…)` stays, because it lives in the signatures.
+- **PIT stops running on the project's JUnit** (it runs on JUnit 6, §10.4): mutation testing waits for a PIT JUnit plugin built for that platform, and `make mutation` is removed until then.
 - **PostgreSQL runs outside the composed stack:** its own log records an error with its `DETAIL`, which quotes row values (§7.2); the deployment sets `log_error_verbosity = terse` and keeps `log_parameter_max_length_on_error` at its default, 0.
 - **More than one instance:** the throttle of #81 moves to a gateway or a shared store.
 - **A key must be rotated:** the card encryption key gets a new version byte and the old key stays readable until a migration re-encrypts every row; a new token signing key ends every token at once, which costs one login per user within 30 minutes.
@@ -1563,3 +1569,13 @@ Each decision records why. A change to a decision the repository already holds u
 | 144 | Updates that stay decisions | *Changed* §9.6, for #117: Dependabot ignores minor updates of the Spring Boot parent, as it ignores PostgreSQL majors, and leaves springdoc out of the Maven group; every ecosystem waits seven days before it proposes a release; `smoke` sets up the JDK too; actionlint and gitleaks run from images pinned by tag and digest and updated by hand. The reason of #3 is corrected: 4.1 was the current line when the design was written and is the line of the springdoc release the build pins; 4.2 is released, and moving to it is a decision of its own | A grouped minor update would carry the parent to a new Boot minor with everything else; a springdoc patch release has moved to a newer Boot minor, so no update type keeps it on the parent's line; a compromised release is usually withdrawn within days, and a week's wait keeps it out of the pull requests; the smoke tests run on the JDK; and Dependabot reads no image in a workflow |
 | 145 | Fixes of the runtime image | *Changed* §9.2, narrowing #139: the runtime stage runs `apk upgrade` on its pinned base image, so the image carries every package fix Alpine has published when it is built | The image scan fails on a vulnerability that has a fix, and Alpine publishes its fixes days or weeks before the base image is rebuilt with them; the base image stays pinned, so its updates still arrive through Dependabot, and only the operating system's packages follow the day of the build |
 | 146 | The smoke stack | *Changed* §9.4: `make smoke` runs as the Compose project `bank-card-management-api-smoke`, and the image scan reads the image by that name | Compose names a stack after its directory, so the smoke run shared the stack of `make run` and a database started for the IDE: it recreated their containers, and its closing `docker compose down -v` deleted their data. A project of its own removes only what it started, and a port another stack holds stops it at its start |
+| 147 | What the first mapping test proves | *Changed* §2.8, §10.3, §11.3: the first integration test of phase 2 proves the points of §2.8 whose classes exist in phase 2; MapStruct between typed identifiers and `UUID` is proved by the first mapper, in phase 3, and `@Version` together with `@Immutable` by the first mapping of `Transfer`, in phase 5 | Phase 2 holds no DTO and no `Transfer`. A mapper or an immutable entity written only for the test would prove a stand-in instead of the real class, and the entity would need a table, whose migration would ship to production |
+| 148 | Domain errors and defects | *Changed* §2.2, §2.5, §2.7, §3.1, for #50: a domain error is one final `DomainException` that carries a value of the enumeration of domain codes, which holds the code and the category; the names of §2.7 are its values, and its one constructor takes only that value. An error no client can cause is a defect, `IllegalArgumentException` or `IllegalStateException`, answered 500: a `CardNumber` out of rule, closing a closed card, a result of `Money.plus` above the maximum or of `Money.minus` below zero, a blank `PasswordHash` | No caller catches a domain error by its type, since a service holds no try/catch (§2.7), and the boundary maps it by its code, so a class per error would differ only in its constant; one enumeration lets an exhaustive `switch` map every code, and a constructor without a message cannot quote an input. No client sends a card number or a password hash or reaches a closed card, and `Card` refuses a balance above the limit or below zero before `Money` adds or subtracts; a client's code for any of them would document an answer the API never gives |
+| 149 | Java's major version | *Changed* §9.6, for #144: Dependabot ignores major versions of `eclipse-temurin`, as it ignores PostgreSQL majors and the Spring Boot parent's minors | The base images and the release the build compiles for move together, and Java 21 is the LTS release of #2. Dependabot proposed a non-LTS major for the base images alone, which the test of the `Dockerfile` refuses, so such a pull request can only fail and be closed by hand |
+| 150 | Key format | *Changed* §7.1, for #56: a key is 32 bytes in base64url without padding, 43 characters, in its one canonical spelling, and the two card keys differ as bytes; the secret scanner flags no development value and runs without an allowlist | Java's base64url decoder accepts padding and ignores the spare bits of the last character, so one key could pass in several spellings and two equal keys as different text; one spelling and a comparison of bytes leave neither open. A missing key is reported once, by name, and skips the comparison. gitleaks, run as CI runs it, flags neither card key nor the database password |
+| 151 | `NOT NULL` | *Changed* §6.1, for #93: a `NOT NULL` is a property of its column, and PostgreSQL names its catalog entry itself; the schema test leaves those entries out by their kind | PostgreSQL 18 records every `NOT NULL` in `pg_constraint` under a generated name, such as `cards_balance_not_null`. No error the service answers is read by such a name, so naming each would only lengthen every changeset |
+| 152 | Typed-identifier mapping | *Changed* §2.2, §2.5, §2.8, §3.1, §6.5, for #147: mapping (a) of §2.8, through one Hibernate `JavaType` per typed identifier (`UserId`, `CardId`, `IdempotencyKey`), stored as `uuid`, kept in `repository` and contributed through the Java service loader; event times keep their converters | The first mapping test found that Hibernate 7 applies no converter to `@Id`, auto-applied or explicit (the exact errors are in §2.8), while a registered basic type serves both roles, so one type maps the same as an identifier and as a reference with no JPA extension in `entity`. The service loader is Hibernate's own way to contribute types; its property-based alternatives are deprecated for removal |
+| 153 | The single-writer rule | *Changed* §2.5: ArchUnit checks that a write-once field has no second writer, the private constructor its factory calls or its event method; NullAway and the event method's unit test show that the writer exists; `passwordChangedAt` is exempt; the factory itself makes each event time and hands it to the constructor; a constructor reference counts as a call | The rule's first version named the factory as the writer, though a factory writes through its constructor, and counted `passwordChangedAt`, which #80 made rewritable. A count of at most one lets a rule hold before the event that sets a field later, such as `close` for `closedAt`, is written, so the domain's code is born under it. A constructor reference such as `IssuedAt::new` hands the constructor to whoever holds it, so the event-time rule counts it as a call |
+| 154 | A password change never moves back | *Changed* §2.3, for #80: `changePassword` refuses a `now` before the current `passwordChangedAt` as a defect | `passwordChangedAt` is the moment from which tokens are refused; a clock that steps back would move it back and accept again the tokens the last change revoked. It is never before `registeredAt`, so the check covers registration too. A clock stepping back is a fault of the environment, not of a client, so it is a defect with no code of its own. The other time-order checks of §2.3, `close` and the three decisions, are marked defect the same way (§2.7, #148) |
+| 155 | The checks of phase 2 | *Changed* §10.4, §13, for #123 and #147: PIT runs on JUnit 6, taking the launcher from the project; the typed identifiers map by mapping (a) of §2.8 (#152). The two revisit triggers of §13 now name the change that would bring them back | Both checks §11.3 scheduled for phase 2 passed: `make mutation` runs on the domain's tests, and the first integration test maps every typed identifier. A trigger that names a check already passed would never fire, so each now names what would undo the result |
+| 156 | Secret scanner exceptions | *Changed* §7.1, for #150: a flagged value that is no secret is allowed by its fingerprint in `.gitleaksignore`, the first being a test fixture's UUID named as an idempotency key | gitleaks's generic rule reads any quoted value assigned to a name with `key`, `token` or `secret` as a secret, a UUID too, and it scans the whole history, so a later rename cannot remove the finding. A fingerprint names one commit, file, rule and line, so every other finding, the same value elsewhere included, still fails the build |

@@ -22,14 +22,14 @@ Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact versi
 - One test: `./mvnw test -Dtest='CardTest#closeFailsWhenTheBalanceIsNotZero'`; one integration test: `./mvnw verify -Dit.test='CardIssueIT' -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true`, since the coverage thresholds fail on a subset of the tests.
 - `make requirement R=R11`: every test of one requirement (design §12).
 - `make smoke`: the composed stack, the README's walkthrough, the tests tagged `smoke`, and a graceful stop with exit code 143, as a Compose project of its own; it ends by removing that stack and its data, and never touches the stack of `make run`.
-- `make fmt`: Spotless apply. `make openapi`: regenerates `docs/openapi.yaml`. `make mutation` (from phase 2, with `entity`): PIT on `entity`, a report.
+- `make fmt`: Spotless apply. `make openapi`: regenerates `docs/openapi.yaml`. `make mutation`: PIT on `entity`, a report.
 - `pre-commit install --hook-type pre-commit --hook-type commit-msg` once per clone: every commit then runs `.pre-commit-config.yaml` (basic checks, gitleaks, hadolint, Conventional Commits, `spotless:check`).
 
 ## Architecture
 The code lives in the starter's packages under `com.example.bankcards`; each package has one role (design §3.1):
-- `entity`: the domain model. Aggregates, value objects, `FundsTransfer`, domain errors, converters that need nothing but their type. JDK, `jakarta.persistence`, `org.hibernate.annotations` and JSpecify only; no Spring; never reads the clock.
+- `entity`: the domain model. Aggregates, value objects, `FundsTransfer`, the domain error and its codes, converters that need nothing but their type. JDK, `jakarta.persistence`, `org.hibernate.annotations` and JSpecify only; no Spring; never reads the clock.
 - `service`: application services, one public method per use case and per transaction. Takes typed identifiers and value objects, returns aggregates, read models (`CardView`) or pages of them. No HTTP types; no try/catch; no `@Service` calls another.
-- `repository`: Spring Data repositories, locking queries, the native queries of `card_number_hashes`, the encrypting converter of the card number.
+- `repository`: Spring Data repositories, locking queries, the native queries of `card_number_hashes`, the Hibernate types of the typed identifiers, the encrypting converter of the card number.
 - `controller`: REST controllers. Validate, convert `UUID`s and amounts to domain types, call one service method, map the result. Never a repository; no domain type in a signature.
 - `dto`: request and response records, `Valid<Value>` constraints, MapStruct mappers.
 - `security`: the filter chain, tokens, the per-request load of the user, the throttle, the request-context filter after authentication, and the request-context, access-log and request-size filters before the chain, registered by `config`.
@@ -46,7 +46,7 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Every value object is a `record` that validates itself and never accepts `null`. One type per identifier and per event time (`IssuedAt`, `ClosedAt`, ...).
 - A write-once field has exactly one writer. No setters. A constructor calls only private, final or static methods (`this-escape`, design §9.1).
 - Check, then change: a domain operation runs every check before its first change.
-- Every domain error extends `DomainException`, a `RuntimeException`, and carries a stable code (design §2.7, §4.4).
+- A domain error is the one final `DomainException`, a `RuntimeException`, built only from a value of the enumeration of domain codes, which holds the stable code and the category. An error no client can cause is a defect, `IllegalArgumentException` or `IllegalStateException` (design §2.7, §4.4).
 - The application service reads the clock once per use case: `now = clock.instant()`, `today` derived from that same instant.
 
 ## Principles
@@ -127,6 +127,14 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - An ArchUnit rule that finds no class fails (`failOnEmptyShould`). Add a rule with its first classes (design §11.1).
 - Spring Framework 7 depends on `commons-logging` directly. Never ban it in the Enforcer.
 - `-Xlint:all -Werror` on JDK 21 includes `this-escape` and `serial`: a JPA entity, never `final`, must not call an overridable method from a constructor, and every exception declares `serialVersionUID` and holds only fields of serializable types.
+- PIT's JUnit plugin declares the JUnit Platform launcher `provided` and takes it from the project, so the launcher in `test` scope serves `make mutation` as well as the traceability test. Keep it even if the traceability test stops using it: without it only `make mutation` fails, which neither `verify` nor CI runs.
+- Hibernate 7 applies no `AttributeConverter` to an `@Id`: an auto-applied one is skipped and the identifier falls back to a serialized `bytea`, and an explicit `@Convert` is refused. The typed identifiers are Hibernate `JavaType`s in `repository`, contributed through `META-INF/services/org.hibernate.boot.model.TypeContributor`; the `hibernate.type_contributors` property is deprecated for removal (design §2.8).
+- A custom `JavaType`'s default `toString(T)` returns the value's own `toString()`, for a record `UserId[value=…]`; override it as the inverse of `fromString`.
+- NullAway checks that every constructor sets the non-null fields; a JPA entity's no-argument constructor sets none, so `pom.xml` names `jakarta.persistence.Entity` in `ExternalInitAnnotations`.
+- Under `ddl-auto=validate`, a `String` on a `char(n)` column needs `@JdbcTypeCode(Types.CHAR)`.
+- `new BigDecimal(String)` reads any Unicode digit (`"١٠"` is 10), while a regex `\d` matches ASCII only: an amount from outside enters only through `Money.parse`, whose pattern is the guard.
+- JaCoCo counts an enum's constants as lines of its static initializer: an enum no test loads pulls `entity` below its threshold, so an enum arrives with the first behavior that uses it.
+- ArchUnit's `onlyBeCalled()` sees calls only, not a constructor or method reference such as `IssuedAt::new`; a rule over who makes a type reads `getAccessesToSelf()`. A field initializer compiles into every constructor, the JPA one included, so it counts as a writer.
 - MapStruct's `@Generated` has source retention, so ArchUnit sees `…MapperImpl` without it; the naming rule exempts those classes by name (design §3.4).
 - BCrypt reads 72 bytes: `encode` throws above them, and `matches` compares only the first 72. Validate passwords as 8 to 72 bytes in UTF-8, at login too (design §4.1).
 - `DaoAuthenticationProvider` checks a disabled user before the password. The status check belongs in the post-authentication checks (design §5.1).
@@ -145,6 +153,7 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Compose interpolates `${…}` from the shell and `.env`, never from an `env_file`; `env_file` with `required: false` needs Compose 2.24 (design §7.1, §9.3).
 - Docker sends `SIGKILL` 10 seconds after `SIGTERM` by default; `stop_grace_period: 30s` covers the 20-second shutdown phase. A JVM stopped cleanly by `SIGTERM` exits with 143, not 0 (design §7.4).
 - Never create `compose.override.yaml`: Compose merges it automatically and would change a reviewer's `docker compose up`.
+- gitleaks's `generic-api-key` rule flags a quoted value of some length and entropy, a UUID too, assigned to a name with `key`, `token`, `secret`, `password`, `credential`, `auth` or `api`: name a test constant otherwise. A finding stays in the history CI scans; only its fingerprint in `.gitleaksignore` lifts it, never a general exclusion (design §7.1).
 - gitleaks in Docker under a user other than the checkout's owner scans nothing and passes: git refuses the repository as dubious ownership. CI runs it with `--user "$(id -u):$(id -g)"`.
 - Dependabot updates no image in a workflow (`docker run`, `docker://`); actionlint's and gitleaks's images in `ci.yml` are updated by hand (design §9.6).
 - The actionlint release that `ci.yml` pins does not know the `ubuntu-26.04` label; `.github/actionlint.yaml` declares it until a release does.

@@ -8,6 +8,7 @@ import java.lang.annotation.Target;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ContextConfiguration;
 
 /**
  * Every integration test carries this one annotation, so Spring caches a single context: the
@@ -16,8 +17,9 @@ import org.springframework.context.annotation.Import;
  * tests call it through a real HTTP client, so a request the container or a filter refuses behaves
  * as it does for a client.
  *
- * <p>The lock timeout is one second, so a lock test finishes quickly; it is set where production
- * sets it, because the session that waits for a lock is the application's.
+ * <p>The service's keys are drawn for the run by {@link TestKeys}. The lock timeout is one second,
+ * so a lock test finishes quickly; it is set where production sets it, because the session that
+ * waits for a lock is the application's.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
@@ -27,6 +29,7 @@ import org.springframework.context.annotation.Import;
     properties =
         "spring.datasource.hikari.data-source-properties.options="
             + "-c lock_timeout=1s -c idle_in_transaction_session_timeout=30s")
+@ContextConfiguration(initializers = TestKeys.class)
 @Import(IntegrationTestConfiguration.class)
 @ExtendWith(ResetExtension.class)
 public @interface IntegrationTest {}

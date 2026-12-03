@@ -3,8 +3,10 @@ package com.example.bankcards.exception;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.example.bankcards.DesignDocument;
+import com.example.bankcards.entity.DomainCode;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -12,7 +14,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -26,16 +28,52 @@ class ErrorCatalogTest {
 
   @Test
   void theCatalogMatchesTheDesign() {
-    Map<String, Integer> catalog =
-        Arrays.stream(ErrorCode.values())
-            .collect(Collectors.toMap(ErrorCode::code, code -> code.status().value()));
+    Map<String, Integer> catalog = new HashMap<>();
+    Arrays.stream(ErrorCode.values())
+        .forEach(code -> catalog.put(code.code(), code.status().value()));
+    Arrays.stream(DomainCode.values())
+        .forEach(code -> catalog.put(code.code(), statusOf(code.category())));
 
     assertThat(problems(DesignDocument.read(), catalog)).isEmpty();
   }
 
   @Test
   void codesAreUnique() {
-    assertThat(Arrays.stream(ErrorCode.values()).map(ErrorCode::code)).doesNotHaveDuplicates();
+    assertThat(
+            Stream.concat(
+                Arrays.stream(ErrorCode.values()).map(ErrorCode::code),
+                Arrays.stream(DomainCode.values()).map(DomainCode::code)))
+        .doesNotHaveDuplicates();
+  }
+
+  @Test
+  void aDomainCodeAnswersTheStatusOfItsCategory() {
+    String design =
+        design(
+            List.of(
+                row("money.invalid", "400, field", "1"),
+                row("card.not_found", "404", "1"),
+                row("card.not_active", "400", "1")),
+            "planned");
+
+    assertThat(
+            problems(
+                design,
+                Map.of(
+                    "money.invalid", statusOf(DomainCode.Category.INVALID),
+                    "card.not_found", statusOf(DomainCode.Category.NOT_FOUND),
+                    "card.not_active", statusOf(DomainCode.Category.CONFLICT))))
+        .containsExactly("card.not_active answers 409, but its row in design section 4.4 says 400");
+  }
+
+  // The status of each category. The error boundary maps no domain code yet; once it does, this
+  // test reads that mapping instead of its own.
+  private static int statusOf(DomainCode.Category category) {
+    return switch (category) {
+      case INVALID -> 400;
+      case NOT_FOUND -> 404;
+      case CONFLICT -> 409;
+    };
   }
 
   @Test

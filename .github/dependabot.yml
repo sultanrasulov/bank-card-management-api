@@ -35,6 +35,11 @@ updates:
     groups:
       docker:
         update-types: [minor, patch]
+    ignore:
+      # Another Java major moves the images and the release the build compiles for together:
+      # a decision of the design, not an update.
+      - dependency-name: eclipse-temurin
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: docker-compose
     directory: /

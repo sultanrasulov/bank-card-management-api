@@ -1,0 +1,18 @@
+package com.example.bankcards.repository;
+
+import com.example.bankcards.entity.User;
+import com.example.bankcards.entity.UserId;
+import jakarta.persistence.LockModeType;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+
+public interface UserRepository extends JpaRepository<User, UserId> {
+
+  /**
+   * The user as the owner of an aggregate it creates: its version grows at commit even though none
+   * of its fields changes, so a concurrent change to it meets a stale version.
+   */
+  @Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
+  Optional<User> findAsOwnerById(UserId id);
+}

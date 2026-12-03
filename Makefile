@@ -1,4 +1,4 @@
-.PHONY: verify fmt openapi requirement run down check-compose smoke
+.PHONY: verify fmt openapi mutation requirement run down check-compose smoke
 
 # Formatting, compilation with Error Prone and NullAway, unit and integration tests, ArchUnit,
 # SpotBugs with FindSecBugs, coverage thresholds.
@@ -50,6 +50,11 @@ check-compose:
 openapi:
 	./mvnw verify -Dit.test=OpenApiIT -Dopenapi.write=true -Dtest=none \
 		-Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true -Dspotbugs.skip=true
+
+# Mutation testing of the domain: PIT changes the classes of entity and runs their unit tests. A
+# report without a threshold, in target/pit-reports/index.html; verify never runs it.
+mutation:
+	./mvnw -B test-compile pitest:mutationCoverage
 
 # Every test tagged with one requirement, for example: make requirement R=R11. The coverage
 # thresholds would fail on a subset of the tests, so they are skipped. A run of zero tests fails:

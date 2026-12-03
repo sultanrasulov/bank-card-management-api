@@ -1,0 +1,115 @@
+databaseChangeLog:
+  - changeSet:
+      id: 0002-create-cards
+      author: bank-card-management-api
+      changes:
+        - createTable:
+            tableName: cards
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_cards
+              - column:
+                  name: cardholder_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    foreignKeyName: fk_cards_cardholder_id
+                    references: users(id)
+              - column:
+                  name: idempotency_key
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uq_cards_idempotency_key
+              - column:
+                  name: number_ciphertext
+                  type: bytea
+                  constraints:
+                    nullable: false
+              - column:
+                  name: last_four
+                  type: char(4)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: expiry_date
+                  type: date
+                  constraints:
+                    nullable: false
+              - column:
+                  name: state
+                  type: varchar(16)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: initial_balance
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: balance
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: issued_at
+                  type: timestamptz
+                  constraints:
+                    nullable: false
+              - column:
+                  name: closed_at
+                  type: timestamptz
+              - column:
+                  name: version
+                  type: bigint
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: cards
+            indexName: ix_cards_cardholder_id
+            columns:
+              - column:
+                  name: cardholder_id
+        - createIndex:
+            tableName: cards
+            indexName: ix_cards_last_four
+            columns:
+              - column:
+                  name: last_four
+        - sql:
+            sql: >-
+              alter table cards
+                add constraint ck_cards_number_ciphertext_length
+                  check (octet_length(number_ciphertext) = 45),
+                add constraint ck_cards_last_four check (last_four ~ '^[0-9]{4}$'),
+                add constraint ck_cards_expiry_date check (extract(day from expiry_date) = 1),
+                add constraint ck_cards_state check (state in ('ACTIVE', 'BLOCKED')),
+                add constraint ck_cards_initial_balance check (initial_balance >= 0),
+                add constraint ck_cards_balance check (balance >= 0),
+                add constraint ck_cards_closed_at check (closed_at >= issued_at),
+                add constraint ck_cards_closed_empty check (closed_at is null or balance = 0)
+      rollback:
+        - sql:
+            sql: >-
+              alter table cards
+                drop constraint ck_cards_closed_empty,
+                drop constraint ck_cards_closed_at,
+                drop constraint ck_cards_balance,
+                drop constraint ck_cards_initial_balance,
+                drop constraint ck_cards_state,
+                drop constraint ck_cards_expiry_date,
+                drop constraint ck_cards_last_four,
+                drop constraint ck_cards_number_ciphertext_length
+        - dropIndex:
+            tableName: cards
+            indexName: ix_cards_last_four
+        - dropIndex:
+            tableName: cards
+            indexName: ix_cards_cardholder_id
+        - dropTable:
+            tableName: cards

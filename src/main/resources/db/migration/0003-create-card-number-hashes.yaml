@@ -1,0 +1,32 @@
+databaseChangeLog:
+  - changeSet:
+      id: 0003-create-card-number-hashes
+      author: bank-card-management-api
+      changes:
+        - createTable:
+            tableName: card_number_hashes
+            columns:
+              - column:
+                  name: card_id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_card_number_hashes
+                    foreignKeyName: fk_card_number_hashes_card_id
+                    references: cards(id)
+              - column:
+                  name: number_hash
+                  type: bytea
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uq_card_number_hashes_number_hash
+        - sql:
+            sql: >-
+              alter table card_number_hashes
+                add constraint ck_card_number_hashes_length check (octet_length(number_hash) = 32)
+      rollback:
+        - sql:
+            sql: alter table card_number_hashes drop constraint ck_card_number_hashes_length
+        - dropTable:
+            tableName: card_number_hashes
