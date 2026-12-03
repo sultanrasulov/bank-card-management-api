@@ -202,12 +202,12 @@ Every value object is an immutable `record` that validates itself in its constru
 
 | Type | Holds | Rules and behavior |
 |---|---|---|
-| `Money` | `BigDecimal`, scale 2 | `parse(String)` accepts only the text form `PATTERN`, `^\d{1,17}(\.\d{1,2})?$`, and then the rules below, so the API's validation and its documented pattern come from this type. Not negative and at most `99 999 999 999 999 999.99`, the largest value `NUMERIC(19,2)` holds, so an oversized amount is a 400, never a database error; at most two fraction digits, never rounded (`10.005` is invalid); `plus` (a result above the maximum is an error), `minus` (a negative result is an error), `isZero`, `isPositive`, comparison. The currency is implied (RUB) |
-| `CardNumber` | 16 digits | Format and Luhn check digit; `generate(bin, random)` draws the digits after the bank's prefix and appends the check digit, so the Luhn rule lives in this one type; `lastFour()`, `masked()`. `toString()` returns the mask, so a card number cannot reach a log by accident |
+| `Money` | `BigDecimal`, scale 2 | `parse(String)` accepts only the text form `PATTERN`, `^\d{1,17}(\.\d{1,2})?$`, and then the rules below, so the API's validation and its documented pattern come from this type. Not negative and at most `99 999 999 999 999 999.99`, the largest value `NUMERIC(19,2)` holds, so an oversized amount is a 400, never a database error; at most two fraction digits, never rounded (`10.005` is invalid); `plus` and `minus`, whose result outside that range is a defect (#148), since `Card` checks the balance limit and the funds before it adds or subtracts; `isZero`, `isPositive`, comparison. The currency is implied (RUB) |
+| `CardNumber` | 16 digits | Format and Luhn check digit; `generate(bin, random)` draws the digits after the bank's prefix and appends the check digit, so the Luhn rule lives in this one type; `lastFour()`, `masked()`. `toString()` returns the mask, so a card number cannot reach a log by accident. A number out of rule is a defect (#148): no client sends one, and one comes only from the generator or a decryption |
 | `ExpiryDate` | `YearMonth` | `isExpiredOn(LocalDate)`; `defaultFor(issueDate)` is the issue month plus four years |
 | `Username` | string | Normalized to lower case with `Locale.ROOT` (a locale-sensitive conversion turns `I` into a dotless `ı` under a Turkish locale), then 3 to 50 characters from `[a-z0-9._-]`. `Admin` and `admin` are the same user; the login normalizes through the same type |
 | `IdempotencyKey` | `UUID` | Rejects `null` and the nil UUID. Chosen by the client; unique among cards, and unique per cardholder among transfers |
-| `PasswordHash` | string | Not blank. `toString()` hides the value. The domain never hashes or compares passwords; the security adapter does |
+| `PasswordHash` | string | Not blank; a blank one is a defect (#148), since only the security adapter's encoder makes one. `toString()` hides the value. The domain never hashes or compares passwords; the security adapter does |
 
 **Event times**: one type per business event, so one moment cannot be assigned to another.
 
@@ -426,7 +426,7 @@ Two threats, each closed by its own layers:
 | An event time is made only by its event | ArchUnit: `new IssuedAt(…)` is called only in `Card.issue`, `new ClosedAt(…)` only in `Card.close`, `new PasswordChangedAt(…)` only in `User.register` and `User.changePassword`, and so on for every `EventTime`; converters and tests are exempt |
 | A mutable field changes only through the aggregate's behavior | No setters; ArchUnit: fields in `entity` are written only by methods of their own class |
 | The domain stays plain Java | ArchUnit: classes in `entity`, `FundsTransfer` included, depend on no Spring type; `jakarta.persistence` and `org.hibernate.annotations` are allowed |
-| The single writer cannot run twice | State checks: closing a closed card or deciding a decided request is a conflict |
+| The single writer cannot run twice | State checks: deciding a decided request is a conflict; closing a closed card is a defect (#148), since no query returns a closed card (§6.4) |
 | A refused operation leaves nothing half-done | `FundsTransfer` checks everything before the first change (§2.3); every domain error is unchecked and rolls the whole use case back (§2.7); a unit test and an integration test pin a refused credit |
 | A field fixed at creation never reaches an `UPDATE` | `@Column(updatable = false)` on `id`, `username`, `registeredAt`, `cardholderId`, `number`, `lastFour`, `expiryDate`, `initialBalance`, `issuedAt`, `idempotencyKey`, `executedAt`, `cardId`, `requestedBy`, `requestedAt`. Forbidden on `closedAt` and `decision`: they are written by an `UPDATE` after creation |
 | Invalid combinations cannot be represented | `Decision` exists whole or not at all; `EXPIRED` cannot be stored |
@@ -471,9 +471,9 @@ Two values of one type side by side are a signal. References to different things
 
 ### 2.7 Errors
 
-Every domain error belongs to one category and carries a stable machine-readable `code`, for example `card.insufficient_funds`. Section 4 maps categories to HTTP statuses and problem+json.
+A domain error is one exception, the final class `DomainException`, which carries a value of the enumeration of domain codes. Each value holds a stable machine-readable `code`, for example `card.insufficient_funds`, and its category; the names below are those values (`CardNotActive` is `CARD_NOT_ACTIVE`). The exception's one constructor takes only that value: its message is the code, so it can quote no input, and it wraps no cause. Section 4 maps categories to HTTP statuses and problem+json (#148).
 
-Every domain error extends `DomainException`, which extends `RuntimeException`. Spring rolls a transaction back on unchecked exceptions only, so any domain error undoes the whole use case; a checked one could commit a half-done transfer. Two rules keep it so:
+`DomainException` extends `RuntimeException`. Spring rolls a transaction back on unchecked exceptions only, so any domain error undoes the whole use case; a checked one could commit a half-done transfer. Two rules keep it so:
 
 - ArchUnit: no class in `entity` declares or throws a checked exception, and every exception in `entity` extends `DomainException`;
 - an application service never catches an exception inside `@Transactional`; errors travel to the HTTP boundary (§4), which maps them. Catching goes wrong in one of two ways:
@@ -486,13 +486,13 @@ Every domain error extends `DomainException`, which extends `RuntimeException`. 
 
 | Category | When | Errors |
 |---|---|---|
-| **Invalid** | The input is wrong whatever the state | `Money`, `CardNumber`, `Username` out of rule; an expiry date in the past; `SameCardTransfer`; `NonPositiveTransferAmount` |
+| **Invalid** | The input is wrong whatever the state | `Money`, `Username` or an identifier out of rule; an expiry date in the past; `SameCardTransfer`; `NonPositiveTransferAmount` |
 | **Not found** | The object does not exist, is closed, **or belongs to someone else** | `CardNotFound`, `UserNotFound`, `TransferNotFound`, `BlockRequestNotFound` |
 | **Conflict** | The action is impossible in the current state | `CardNotActive`, `CardNotBlocked`, `InsufficientFunds`, `BalanceLimitExceeded`, `CardHasBalance`, `CardholderNotActive`, `CardholderNotCustomer`, `UserHoldsCards`, `DuplicateUsername`, `InvalidUserStatusTransition`, `LastActiveAdmin`, `SelfModification`, `PendingBlockRequestExists`, `BlockRequestAlreadyDecided`, `IdempotencyKeyReused` |
 
 A concurrent change that meets a stale version (§2.3, §2.8) is also a conflict: the request lost a race and may be retried.
 
-A broken time invariant (a close before the issue, a decision before the request) is a defect in the program, not a user error: `IllegalStateException`, which the API reports as 500.
+A broken time invariant (a close before the issue, a decision before the request) is a defect in the program, not a user error, and so is every error no client can cause (#148): a `CardNumber` out of rule, closing a closed card, a result of `Money.plus` or `Money.minus` outside its range, a blank `PasswordHash`. A defect is an `IllegalStateException` or an `IllegalArgumentException`, which the API reports as 500.
 
 ### 2.8 Technical fields
 
@@ -505,15 +505,16 @@ One rule covers all four aggregates, and the domain needs no Spring Data type to
 
 A conflicting version reaches the client as 409 (§4).
 
-Typed identifiers are the main technical bet of this model, so the **first integration test of phase 2** proves, on Hibernate 7 against PostgreSQL, that all of these work together:
+Typed identifiers are the main technical bet of this model, so the **first integration test of phase 2** proves, on Hibernate 7 against PostgreSQL, that all of these work together; a point whose classes arrive in a later phase is proved by the first test of that phase (#147):
 
 - one type in both roles: `UserId` is the identifier of `User` and a reference in `Card.cardholderId`;
 - references to other aggregates (`cardholderId: UserId`), and event times through `EventTimeConverter` subclasses;
 - derived queries (`findByCardholderId(UserId)`) and `Specification` filters on these fields;
 - sorting and paging by `id`;
 - `JpaRepository<Card, CardId>`;
-- MapStruct between typed identifiers and the `UUID` of the DTOs;
-- `persist` without an extra `SELECT` through the `null` version, `@Version` together with `@Immutable` on `Transfer`, and `OPTIMISTIC_FORCE_INCREMENT` on a read-only owner.
+- `persist` without an extra `SELECT` through the `null` version, and `OPTIMISTIC_FORCE_INCREMENT` on a read-only owner;
+- MapStruct between typed identifiers and the `UUID` of the DTOs, with the first mapper (phase 3);
+- `@Version` together with `@Immutable` on `Transfer`, with its first mapping (phase 5).
 
 The first point is the risky one. A type annotated `@Embeddable` is embedded wherever it appears, and an auto-applied converter never reaches an embeddable, so "`@EmbeddedId` in `User`, converter in `Card`" cannot both hold. The test tries the mappings in this order and keeps the first that passes every point:
 
@@ -538,7 +539,7 @@ One Maven module, one deployable service. The code lives in the starter's packag
 
 | Package | Role | Holds | May depend on (application packages; libraries where restricted) |
 |---|---|---|---|
-| `entity` | Domain model | The four aggregates, the value objects, the domain service `FundsTransfer`, the domain errors (`DomainException` and its categories, §2.7), and the converters that need nothing but the type they convert (`EventTimeConverter`, the identifier converters) | No application package. Libraries: the JDK, `jakarta.persistence`, `org.hibernate.annotations`, `org.jspecify.annotations` |
+| `entity` | Domain model | The four aggregates, the value objects, the domain service `FundsTransfer`, the domain error (`DomainException` and the enumeration of domain codes with their categories, §2.7), and the converters that need nothing but the type they convert (`EventTimeConverter`, the identifier converters) | No application package. Libraries: the JDK, `jakarta.persistence`, `org.hibernate.annotations`, `org.jspecify.annotations` |
 | `service` | Application services | One class per area: users, cards, a cardholder's cards, transfers, block requests. Each public method is one use case and one transaction: it reads the clock, loads and locks through repositories, calls the domain and saves. Also the read models that need the business date (`CardView`) and the settings records the services need (`CardIssuingSettings`) | `entity`, `repository`, `util` |
 | `repository` | Persistence adapter | Spring Data repositories, their locking queries, and the converter that encrypts the card number, which needs a key | `entity`, `util` |
 | `controller` | HTTP adapter | REST controllers. A controller validates the request, turns its `UUID`s and amounts into typed identifiers and value objects, calls one service method and maps the result to a response | `service`, `dto`, `entity`, `security` |
@@ -1265,7 +1266,7 @@ Gathered from the sections that decided them, so none is lost in phase planning:
 | Area | Tests | Section |
 |---|---|---|
 | Domain | Every method's rules and errors; a refused credit leaves both balances unchanged in memory; an event method sets its time to exactly `now` and changes no other field | §2.3, §2.5 |
-| Mapping | The first test of phase 2: typed identifiers in both roles, converters, queries, paging, MapStruct, `persist` without an extra `SELECT`, `@Immutable` with `@Version`, forced increments | §2.8 |
+| Mapping | The first test of phase 2: typed identifiers in both roles, converters, queries, paging, `persist` without an extra `SELECT`, forced increments; MapStruct with the first mapper (phase 3) and `@Immutable` with `@Version` with the first `Transfer` (phase 5), #147 | §2.8 |
 | Atomicity | A refused credit and a refused approval leave nothing in the database, and no `Transfer` row | §2.3 |
 | Races | Promotion against issue, suspension against issue, close against a block request, two pending block requests, each held by the race gate and expecting its own conflict; two admins demoting each other, held after authorization and before the admins' rows are locked, one succeeding and the other getting `user.last_active_admin`; two issues and two transfers under one idempotency key | §2.3, §4.2, §10.2 |
 | Locks | A lock wait beyond `lock_timeout` and a deadlock both answer 409 | §6.4 |
@@ -1342,10 +1343,12 @@ R25 holds from the first push: the repository is public (§12).
 | 1 | The first FindSecBugs findings and the suppressions they need, each with its reason | §9.1 |
 | 2 | The first integration test: the typed-identifier mapping, tried in the order (a), (b), (c) | §2.8 |
 | 2 | Whether PIT runs on JUnit 6 | §10.4 |
+| 3 | The first mapper: MapStruct between typed identifiers and `UUID` (#147) | §2.8 |
 | 3 | Two admins demoting each other at once: both held by the race gate after authorization, before the admins' rows are locked; one succeeds, the other gets `user.last_active_admin` | §2.3, §10.3 |
 | 4 | The races of promotion and suspension against issue, and of two issues under one key | §2.3, §10.2 |
 | 5 | The atomicity of a refused credit in the database, and two transfers under one key | §2.3, §4.2 |
 | 5 | The lock timeout and the deadlock, once a transfer first locks rows | §6.4, §10.3 |
+| 5 | The first mapping of `Transfer`: `@Version` together with `@Immutable` (#147) | §2.8 |
 | 6 | The races of close against a block request and of two pending block requests | §2.3, §10.2 |
 | 7 | Every rule of §3.4 is in the build, since a rule left out by its phase fails nothing | §3.4, §11.1 |
 
@@ -1563,3 +1566,5 @@ Each decision records why. A change to a decision the repository already holds u
 | 144 | Updates that stay decisions | *Changed* §9.6, for #117: Dependabot ignores minor updates of the Spring Boot parent, as it ignores PostgreSQL majors, and leaves springdoc out of the Maven group; every ecosystem waits seven days before it proposes a release; `smoke` sets up the JDK too; actionlint and gitleaks run from images pinned by tag and digest and updated by hand. The reason of #3 is corrected: 4.1 was the current line when the design was written and is the line of the springdoc release the build pins; 4.2 is released, and moving to it is a decision of its own | A grouped minor update would carry the parent to a new Boot minor with everything else; a springdoc patch release has moved to a newer Boot minor, so no update type keeps it on the parent's line; a compromised release is usually withdrawn within days, and a week's wait keeps it out of the pull requests; the smoke tests run on the JDK; and Dependabot reads no image in a workflow |
 | 145 | Fixes of the runtime image | *Changed* §9.2, narrowing #139: the runtime stage runs `apk upgrade` on its pinned base image, so the image carries every package fix Alpine has published when it is built | The image scan fails on a vulnerability that has a fix, and Alpine publishes its fixes days or weeks before the base image is rebuilt with them; the base image stays pinned, so its updates still arrive through Dependabot, and only the operating system's packages follow the day of the build |
 | 146 | The smoke stack | *Changed* §9.4: `make smoke` runs as the Compose project `bank-card-management-api-smoke`, and the image scan reads the image by that name | Compose names a stack after its directory, so the smoke run shared the stack of `make run` and a database started for the IDE: it recreated their containers, and its closing `docker compose down -v` deleted their data. A project of its own removes only what it started, and a port another stack holds stops it at its start |
+| 147 | What the first mapping test proves | *Changed* §2.8, §10.3, §11.3: the first integration test of phase 2 proves the points of §2.8 whose classes exist in phase 2; MapStruct between typed identifiers and `UUID` is proved by the first mapper, in phase 3, and `@Version` together with `@Immutable` by the first mapping of `Transfer`, in phase 5 | Phase 2 holds no DTO and no `Transfer`. A mapper or an immutable entity written only for the test would prove a stand-in instead of the real class, and the entity would need a table, whose migration would ship to production |
+| 148 | Domain errors and defects | *Changed* §2.2, §2.5, §2.7, §3.1, for #50: a domain error is one final `DomainException` that carries a value of the enumeration of domain codes, which holds the code and the category; the names of §2.7 are its values, and its one constructor takes only that value. An error no client can cause is a defect, `IllegalArgumentException` or `IllegalStateException`, answered 500: a `CardNumber` out of rule, closing a closed card, a result of `Money.plus` above the maximum or of `Money.minus` below zero, a blank `PasswordHash` | No caller catches a domain error by its type, since a service holds no try/catch (§2.7), and the boundary maps it by its code, so a class per error would differ only in its constant; one enumeration lets an exhaustive `switch` map every code, and a constructor without a message cannot quote an input. No client sends a card number or a password hash or reaches a closed card, and `Card` refuses a balance above the limit or below zero before `Money` adds or subtracts; a client's code for any of them would document an answer the API never gives |
