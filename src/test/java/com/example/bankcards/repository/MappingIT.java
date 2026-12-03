@@ -4,19 +4,17 @@ import static com.example.bankcards.Builders.NOW;
 import static com.example.bankcards.Builders.aCard;
 import static com.example.bankcards.Builders.aUser;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import com.example.bankcards.IntegrationTest;
 import com.example.bankcards.StatementRecorder;
 import com.example.bankcards.entity.Card;
 import com.example.bankcards.entity.CardId;
 import com.example.bankcards.entity.CardState;
-import com.example.bankcards.entity.DomainCode;
-import com.example.bankcards.entity.DomainException;
 import com.example.bankcards.entity.IssuedAt;
 import com.example.bankcards.entity.PasswordChangedAt;
 import com.example.bankcards.entity.RegisteredAt;
 import com.example.bankcards.entity.User;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
@@ -182,15 +180,27 @@ class MappingIT {
 
   @Test
   @Tag("R22")
-  void aSuspendedUserIsIssuedNoCard() {
+  void aChangedUserIsUpdatedWithoutItsWriteOnceColumns() {
     User saved = users.save(aUser().build());
-    jdbc.update("update users set status = 'SUSPENDED' where id = ?", saved.id().value());
-    User suspended = users.findById(saved.id()).orElseThrow();
+    recorder.clear();
 
-    assertThatExceptionOfType(DomainException.class)
-        .isThrownBy(() -> aCard(suspended).build())
-        .extracting(DomainException::code)
-        .isEqualTo(DomainCode.CARDHOLDER_NOT_ACTIVE);
+    transaction.executeWithoutResult(
+        status -> users.findById(saved.id()).orElseThrow(AssertionError::new).suspend());
+
+    assertThat(recorder.statements())
+        .filteredOn(sql -> sql.startsWith("update"))
+        .singleElement()
+        .extracting(MappingIT::assignedColumns)
+        .isEqualTo(List.of("password_changed_at", "password_hash", "role", "status", "version"));
+  }
+
+  // The columns an UPDATE assigns, sorted, since their order is Hibernate's own.
+  private static List<String> assignedColumns(String update) {
+    String assignments = update.substring(update.indexOf(" set ") + 5, update.indexOf(" where "));
+    return Arrays.stream(assignments.split(","))
+        .map(assignment -> assignment.substring(0, assignment.indexOf('=')).strip())
+        .sorted()
+        .toList();
   }
 
   private long versionOf(String table, UUID id) {

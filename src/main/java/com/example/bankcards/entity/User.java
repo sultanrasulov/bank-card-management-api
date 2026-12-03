@@ -92,6 +92,39 @@ public class User {
     return Card.issue(cardId, id, idempotencyKey, number, expiryDate, initialBalance, now, today);
   }
 
+  /** Sets the role; setting the role the user has changes nothing. */
+  public void changeRole(Role role) {
+    this.role = Objects.requireNonNull(role, "role");
+  }
+
+  /** Sets a new password; tokens issued before {@code now} stop being accepted. */
+  public void changePassword(PasswordHash passwordHash, Instant now) {
+    Objects.requireNonNull(passwordHash, "passwordHash");
+    PasswordChangedAt changedAt = new PasswordChangedAt(now);
+    // Tokens issued before the last change stay refused only while this moment never moves back.
+    if (changedAt.isBefore(passwordChangedAt)) {
+      throw new IllegalArgumentException("A password cannot change before its last change");
+    }
+    this.passwordHash = passwordHash;
+    this.passwordChangedAt = changedAt;
+  }
+
+  /** Suspends an active user; their cards stay as they are. */
+  public void suspend() {
+    if (status != UserStatus.ACTIVE) {
+      throw new DomainException(DomainCode.INVALID_USER_STATUS_TRANSITION);
+    }
+    this.status = UserStatus.SUSPENDED;
+  }
+
+  /** Makes a suspended user active again. */
+  public void reactivate() {
+    if (status != UserStatus.SUSPENDED) {
+      throw new DomainException(DomainCode.INVALID_USER_STATUS_TRANSITION);
+    }
+    this.status = UserStatus.ACTIVE;
+  }
+
   public UserId id() {
     return id;
   }

@@ -9,6 +9,7 @@ public enum DomainCode {
   CARDHOLDER_NOT_CUSTOMER("user.cardholder_not_customer", Category.CONFLICT),
   EXPIRY_DATE_IN_PAST("card.expiry_date_in_past", Category.INVALID),
   IDENTIFIER_INVALID("identifier.invalid", Category.INVALID),
+  INVALID_USER_STATUS_TRANSITION("user.invalid_status_transition", Category.CONFLICT),
   MONEY_INVALID("money.invalid", Category.INVALID),
   USERNAME_INVALID("username.invalid", Category.INVALID);
 

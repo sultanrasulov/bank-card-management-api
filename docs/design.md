@@ -256,7 +256,7 @@ So the application service loads the owner with `LockModeType.OPTIMISTIC_FORCE_I
 | `register(id, username, passwordHash, role, now)` | valid value objects; sets `registeredAt` and `passwordChangedAt` from `now` | invalid |
 | `issueCard(cardId, idempotencyKey, number, expiryDate?, initialBalance, now, today)` returns `Card` | role is `USER`; status is `ACTIVE` | conflict (`CardholderNotCustomer`, `CardholderNotActive`) |
 | `changeRole(role)` | — sets the value; the same role again changes nothing | — |
-| `changePassword(passwordHash, now)` | — sets the value and `passwordChangedAt` | — |
+| `changePassword(passwordHash, now)` | `now` not before `passwordChangedAt`; sets the value and `passwordChangedAt` | defect |
 | `suspend()` | status is `ACTIVE` | conflict |
 | `reactivate()` | status is `SUSPENDED` | conflict |
 
@@ -300,7 +300,7 @@ Suspending a user does not touch their cards; an admin can still manage them.
 | `debit(amount, today)` | runs `requireDebitable` first, then changes the balance | as `requireDebitable` |
 | `credit(amount, today)` | runs `requireCreditable` first, then changes the balance | as `requireCreditable` |
 | `requestBlock(blockRequestId, requester, now, today)` returns `CardBlockRequest` | the requester holds the card; status is `ACTIVE` | not found (`CardNotFound`) for another user's card; conflict (`CardNotActive`) |
-| `close(now)` | not closed; balance is zero; `now` not before `issuedAt`. Any status | conflict (`CardHasBalance`) |
+| `close(now)` | not closed; balance is zero; `now` not before `issuedAt`. Any status | conflict (`CardHasBalance`); defect for a closed card or a `now` before `issuedAt` |
 | `sameIssue(cardholderId, initialBalance, expiryDate?)` | — true when the cardholder and the initial balance are equal and the expiry date is absent or equal: the request repeats the one that issued the card | — |
 | `isHeldBy(UserId)` | — | — |
 
@@ -382,9 +382,9 @@ A transfer changes two aggregates in one transaction. That breaks the "one aggre
 |---|---|---|
 | `submit(id, cardId, requestedBy, now)`, package-private, called only by `Card.requestBlock` | — the card has checked its holder and status | — |
 | `status()` | — returns `PENDING` without a decision, otherwise the decision's outcome | — |
-| `approve(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`) |
-| `reject(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`) |
-| `cancel(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`) |
+| `approve(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`); defect for a `now` before `requestedAt` |
+| `reject(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`); defect for a `now` before `requestedAt` |
+| `cancel(adminId, now)` | pending; `now` not before `requestedAt` | conflict (`BlockRequestAlreadyDecided`); defect for a `now` before `requestedAt` |
 
 - One pending request per card. This rule needs the repository, so the application service checks it before `requestBlock`, and a partial unique index on pending requests guards against a race (§6).
 - `approve`, `reject` and `cancel` record the decision through one private method, `decide(outcome, adminId, now)`.
@@ -1576,3 +1576,4 @@ Each decision records why. A change to a decision the repository already holds u
 | 151 | `NOT NULL` | *Changed* §6.1, for #93: a `NOT NULL` is a property of its column, and PostgreSQL names its catalog entry itself; the schema test leaves those entries out by their kind | PostgreSQL 18 records every `NOT NULL` in `pg_constraint` under a generated name, such as `cards_balance_not_null`. No error the service answers is read by such a name, so naming each would only lengthen every changeset |
 | 152 | Typed-identifier mapping | *Changed* §2.2, §2.5, §2.8, §3.1, §6.5, for #147: mapping (a) of §2.8, through one Hibernate `JavaType` per typed identifier (`UserId`, `CardId`, `IdempotencyKey`), stored as `uuid`, kept in `repository` and contributed through the Java service loader; event times keep their converters | The first mapping test found that Hibernate 7 applies no converter to `@Id`, auto-applied or explicit (the exact errors are in §2.8), while a registered basic type serves both roles, so one type maps the same as an identifier and as a reference with no JPA extension in `entity`. The service loader is Hibernate's own way to contribute types; its property-based alternatives are deprecated for removal |
 | 153 | The single-writer rule | *Changed* §2.5: ArchUnit checks that a write-once field has no second writer, the private constructor its factory calls or its event method; NullAway and the event method's unit test show that the writer exists; `passwordChangedAt` is exempt; the factory itself makes each event time and hands it to the constructor; a constructor reference counts as a call | The rule's first version named the factory as the writer, though a factory writes through its constructor, and counted `passwordChangedAt`, which #80 made rewritable. A count of at most one lets a rule hold before the event that sets a field later, such as `close` for `closedAt`, is written, so the domain's code is born under it. A constructor reference such as `IssuedAt::new` hands the constructor to whoever holds it, so the event-time rule counts it as a call |
+| 154 | A password change never moves back | *Changed* §2.3, for #80: `changePassword` refuses a `now` before the current `passwordChangedAt` as a defect | `passwordChangedAt` is the moment from which tokens are refused; a clock that steps back would move it back and accept again the tokens the last change revoked. It is never before `registeredAt`, so the check covers registration too. A clock stepping back is a fault of the environment, not of a client, so it is a defect with no code of its own. The other time-order checks of §2.3, `close` and the three decisions, are marked defect the same way (§2.7, #148) |

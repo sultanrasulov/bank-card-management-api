@@ -302,7 +302,7 @@ Commit: `feat(user): add the user's lifecycle`
 
 **Done when (R22):**
 - [ ] `changeRole` to the role the user has changes nothing.
-- [ ] `changePassword` sets the hash and `passwordChangedAt` to exactly `now`, and nothing else; a `now` before `registeredAt` is a defect.
+- [ ] `changePassword` sets the hash and `passwordChangedAt` to exactly `now`, and nothing else; a `now` before the last `passwordChangedAt` is a defect.
 - [ ] `suspend` of a suspended user and `reactivate` of an active one are refused with `user.invalid_status_transition`.
 - [ ] The `UPDATE` after `suspend`, caught by the statement recorder, sets exactly `password_hash`, `role`, `status`, `password_changed_at` and `version`.
 
