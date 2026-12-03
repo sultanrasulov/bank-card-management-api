@@ -24,6 +24,7 @@ final class ResetExtension implements AfterEachCallback {
     } finally {
       truncateEveryTable(jdbc);
       context.getBean(MutableClock.class).reset();
+      context.getBean(StatementRecorder.class).clear();
     }
   }
 

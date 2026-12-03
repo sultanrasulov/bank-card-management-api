@@ -1,5 +1,7 @@
 package com.example.bankcards;
 
+import org.hibernate.cfg.AvailableSettings;
+import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -10,7 +12,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * The beans the one integration-test context adds: its database, its clock and a failing filter.
+ * The beans the one integration-test context adds: its database, its clock, the recorder of
+ * Hibernate's statements and a failing filter.
  */
 @TestConfiguration(proxyBeanMethods = false)
 class IntegrationTestConfiguration {
@@ -33,6 +36,16 @@ class IntegrationTestConfiguration {
   @Primary
   MutableClock testClock() {
     return new MutableClock();
+  }
+
+  @Bean
+  StatementRecorder statementRecorder() {
+    return new StatementRecorder();
+  }
+
+  @Bean
+  HibernatePropertiesCustomizer statementRecording(StatementRecorder recorder) {
+    return properties -> properties.put(AvailableSettings.STATEMENT_INSPECTOR, recorder);
   }
 
   // On its own paths only, right after the request-id filter and ahead of Spring Security's chain,

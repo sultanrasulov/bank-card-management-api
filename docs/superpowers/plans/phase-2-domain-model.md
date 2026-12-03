@@ -296,7 +296,7 @@ Commit: `feat(user): add the user's lifecycle`
 
 **Goal:** every remaining method of `User` in §2.3, with its rules and code.
 
-**Scope:** `changeRole`, `changePassword`, `suspend`, `reactivate`; the code `user.invalid_status_transition`.
+**Scope:** `changeRole`, `changePassword`, `suspend`, `reactivate`; the code `user.invalid_status_transition`; move `aSuspendedUserIsIssuedNoCard` from `MappingIT` to `UserTest`, made suspended through `suspend`.
 
 **Rules:** design §2.3, §2.5: setting a value is not a lifecycle transition; an event method sets its time to exactly `now` and changes no other field.
 

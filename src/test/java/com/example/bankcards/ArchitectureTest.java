@@ -38,6 +38,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.webmvc.error.ErrorController;
+import org.springframework.data.repository.Repository;
 import org.springframework.web.bind.annotation.RestController;
 
 class ArchitectureTest {
@@ -147,6 +148,16 @@ class ArchitectureTest {
         .should(resideInAPackage(CONTROLLER).and(haveSimpleNameEndingWith("Controller")))
         .orShould(resideInAPackage(EXCEPTION).and(implement(ErrorController.class)))
         .because("the HTTP adapter is the controller package; only the error page lives apart")
+        .check(CLASSES);
+  }
+
+  @Test
+  void springDataRepositoriesAreRepositories() {
+    classes()
+        .that()
+        .areAssignableTo(Repository.class)
+        .should(resideInAPackage(REPOSITORY).and(haveSimpleNameEndingWith("Repository")))
+        .because("persistence is the repository package, and its interfaces say what they are")
         .check(CLASSES);
   }
 

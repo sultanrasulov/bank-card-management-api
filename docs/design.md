@@ -196,7 +196,7 @@ Every value object is an immutable `record` that validates itself in its constru
 
 | Type | Rules |
 |---|---|
-| `UserId`, `CardId`, `TransferId`, `CardBlockRequestId` | Wrap a `UUID`; reject `null` and the nil UUID (shared helper `Ids`); implement `Serializable`, as JPA requires of a primary key class. The application service creates them (UUID version 7); the domain never generates an identifier. How they map is settled by the first test of phase 2 (§2.8) |
+| `UserId`, `CardId`, `TransferId`, `CardBlockRequestId` | Wrap a `UUID`; reject `null` and the nil UUID (shared helper `Ids`); implement `Serializable`, as JPA requires of a primary key class. The application service creates them (UUID version 7); the domain never generates an identifier. They map as basic types of Hibernate (§2.8, #152) |
 
 **Values**
 
@@ -434,7 +434,7 @@ Two threats, each closed by its own layers:
 | Mapping to DTOs loses nothing silently | MapStruct with `unmappedTargetPolicy = ERROR` |
 | Last line of defense | Database constraints repeat the invariants (§6), for example `balance >= 0`, `closed_at >= issued_at`, `decided_at >= requested_at` |
 
-Every event time and every identifier reference maps through one abstract converter, so each concrete converter is three lines:
+Every event time maps through one abstract converter, so each concrete converter is three lines:
 
 ```java
 public abstract class EventTimeConverter<T extends EventTime> implements AttributeConverter<T, Instant> {
@@ -452,7 +452,7 @@ public final class IssuedAtConverter extends EventTimeConverter<IssuedAt> {
 }
 ```
 
-Hibernate must resolve `T` through the subclass; the first integration test of phase 2 checks it (§2.8).
+Hibernate must resolve `T` through the subclass; the first integration test of phase 2 checks it (§2.8). A typed identifier maps as a basic type of its own instead, the mapping §2.8 settles (#152).
 
 The limit, stated honestly: types stop an accident, not a deliberate unwrap. `new ClosedAt(issuedAt.value())` compiles. The constructor rule above confines it to the one writer, and a unit test per event method pins the writer itself: `close(now)` sets `closedAt` to exactly `now` and changes no other field.
 
@@ -524,6 +524,8 @@ The first point is the risky one. A type annotated `@Embeddable` is embedded whe
 | b | The identifier is embeddable everywhere: `@EmbeddedId` in its aggregate, `@Embedded` with `@AttributeOverride(name = "value", column = @Column(name = "cardholder_id"))` on references | Guaranteed by the JPA specification; only the references are wordier |
 | c | Plain `UUID` in the entities (§13) | The last resort |
 
+**Outcome (#152).** Mapping (a) holds, through a registered `JavaType`. Hibernate 7 takes no attribute converter on `@Id`: an auto-applied one is not applied there, and the identifier falls back to a serialized value (`Schema validation: wrong column type encountered in column [id] in table [cards]; found [uuid (Types#OTHER)], but expecting [bytea (Types#VARBINARY)]`); an explicit `@Convert` is refused (`'AttributeConverter' not allowed for attribute 'id' annotated '@jakarta.persistence.Id'`). One `JavaType` per typed identifier, `UserId`, `CardId` and `IdempotencyKey`, stores it as `uuid` and makes it a basic type wherever it appears, as an aggregate's identifier or as a reference. The types live in `repository` and reach Hibernate through the Java service loader (`META-INF/services/org.hibernate.boot.model.TypeContributor`), so `entity` names no Hibernate type and no converter of its own for an identifier.
+
 ### 2.9 Not modeled
 
 - **Account.** In a real bank the balance belongs to an account and the card is linked to it. The assignment puts the balance on the card, and the model follows it.
@@ -539,9 +541,9 @@ One Maven module, one deployable service. The code lives in the starter's packag
 
 | Package | Role | Holds | May depend on (application packages; libraries where restricted) |
 |---|---|---|---|
-| `entity` | Domain model | The four aggregates, the value objects, the domain service `FundsTransfer`, the domain error (`DomainException` and the enumeration of domain codes with their categories, §2.7), and the converters that need nothing but the type they convert (`EventTimeConverter`, the identifier converters) | No application package. Libraries: the JDK, `jakarta.persistence`, `org.hibernate.annotations`, `org.jspecify.annotations` |
+| `entity` | Domain model | The four aggregates, the value objects, the domain service `FundsTransfer`, the domain error (`DomainException` and the enumeration of domain codes with their categories, §2.7), and the converters that need nothing but the type they convert (`EventTimeConverter` and its subclasses, and the converters of `Money`, `ExpiryDate`, `Username` and `PasswordHash`) | No application package. Libraries: the JDK, `jakarta.persistence`, `org.hibernate.annotations`, `org.jspecify.annotations` |
 | `service` | Application services | One class per area: users, cards, a cardholder's cards, transfers, block requests. Each public method is one use case and one transaction: it reads the clock, loads and locks through repositories, calls the domain and saves. Also the read models that need the business date (`CardView`) and the settings records the services need (`CardIssuingSettings`) | `entity`, `repository`, `util` |
-| `repository` | Persistence adapter | Spring Data repositories, their locking queries, and the converter that encrypts the card number, which needs a key | `entity`, `util` |
+| `repository` | Persistence adapter | Spring Data repositories, their locking queries, the Hibernate types of the typed identifiers (§2.8), and the converter that encrypts the card number, which needs a key | `entity`, `util` |
 | `controller` | HTTP adapter | REST controllers. A controller validates the request, turns its `UUID`s and amounts into typed identifiers and value objects, calls one service method and maps the result to a response | `service`, `dto`, `entity`, `security` |
 | `dto` | API contract | Request and response records with Bean Validation and OpenAPI annotations, the constraint annotations that build a value object (`@ValidMoney`) with their validators, and the MapStruct mappers between the records and the domain | `entity`, `service` (for `CardView`) |
 | `security` | Security adapter | The filter chain and its URL rules, issuing and decoding tokens, loading the user's role and status on every request (#12), the password encoder, the current user that controllers receive, the settings record of tokens (`TokenSettings`), and the filters of the HTTP boundary that run before the chain: the request context with its line per request (#90) and the request size (#92), registered by `config` | `entity`, `repository` |
@@ -984,7 +986,7 @@ The hash is a lookup structure for one question, "is this number taken", not a p
 
 ### 6.5 Mapping
 
-- Identifiers, references and event times map through the converters of §2.5, and the typed-identifier mapping is settled by the first test of phase 2 (§2.8).
+- Event times map through the converters of §2.5; typed identifiers, as identifiers and as references, are basic types registered with Hibernate (§2.8, #152).
 - `Money` maps to `numeric(19,2)` and `ExpiryDate` to the first day of its month, each through a converter in `entity`; `CardNumber` maps to `number_ciphertext` through the encrypting converter in `repository` (§3.1).
 
 ### 6.6 Migrations
@@ -1572,3 +1574,4 @@ Each decision records why. A change to a decision the repository already holds u
 | 149 | Java's major version | *Changed* §9.6, for #144: Dependabot ignores major versions of `eclipse-temurin`, as it ignores PostgreSQL majors and the Spring Boot parent's minors | The base images and the release the build compiles for move together, and Java 21 is the LTS release of #2. Dependabot proposed a non-LTS major for the base images alone, which the test of the `Dockerfile` refuses, so such a pull request can only fail and be closed by hand |
 | 150 | Key format | *Changed* §7.1, for #56: a key is 32 bytes in base64url without padding, 43 characters, in its one canonical spelling, and the two card keys differ as bytes; the secret scanner flags no development value and runs without an allowlist | Java's base64url decoder accepts padding and ignores the spare bits of the last character, so one key could pass in several spellings and two equal keys as different text; one spelling and a comparison of bytes leave neither open. A missing key is reported once, by name, and skips the comparison. gitleaks, run as CI runs it, flags neither card key nor the database password |
 | 151 | `NOT NULL` | *Changed* §6.1, for #93: a `NOT NULL` is a property of its column, and PostgreSQL names its catalog entry itself; the schema test leaves those entries out by their kind | PostgreSQL 18 records every `NOT NULL` in `pg_constraint` under a generated name, such as `cards_balance_not_null`. No error the service answers is read by such a name, so naming each would only lengthen every changeset |
+| 152 | Typed-identifier mapping | *Changed* §2.2, §2.5, §2.8, §3.1, §6.5, for #147: mapping (a) of §2.8, through one Hibernate `JavaType` per typed identifier (`UserId`, `CardId`, `IdempotencyKey`), stored as `uuid`, kept in `repository` and contributed through the Java service loader; event times keep their converters | The first mapping test found that Hibernate 7 applies no converter to `@Id`, auto-applied or explicit (the exact errors are in §2.8), while a registered basic type serves both roles, so one type maps the same as an identifier and as a reference with no JPA extension in `entity`. The service loader is Hibernate's own way to contribute types; its property-based alternatives are deprecated for removal |

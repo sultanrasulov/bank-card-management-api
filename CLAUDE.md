@@ -29,7 +29,7 @@ Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact versi
 The code lives in the starter's packages under `com.example.bankcards`; each package has one role (design §3.1):
 - `entity`: the domain model. Aggregates, value objects, `FundsTransfer`, the domain error and its codes, converters that need nothing but their type. JDK, `jakarta.persistence`, `org.hibernate.annotations` and JSpecify only; no Spring; never reads the clock.
 - `service`: application services, one public method per use case and per transaction. Takes typed identifiers and value objects, returns aggregates, read models (`CardView`) or pages of them. No HTTP types; no try/catch; no `@Service` calls another.
-- `repository`: Spring Data repositories, locking queries, the native queries of `card_number_hashes`, the encrypting converter of the card number.
+- `repository`: Spring Data repositories, locking queries, the native queries of `card_number_hashes`, the Hibernate types of the typed identifiers, the encrypting converter of the card number.
 - `controller`: REST controllers. Validate, convert `UUID`s and amounts to domain types, call one service method, map the result. Never a repository; no domain type in a signature.
 - `dto`: request and response records, `Valid<Value>` constraints, MapStruct mappers.
 - `security`: the filter chain, tokens, the per-request load of the user, the throttle, the request-context filter after authentication, and the request-context, access-log and request-size filters before the chain, registered by `config`.
