@@ -68,7 +68,7 @@ public class Card {
       CardNumber number,
       ExpiryDate expiryDate,
       Money initialBalance,
-      Instant now) {
+      IssuedAt issuedAt) {
     this.id = id;
     this.cardholderId = cardholderId;
     this.idempotencyKey = idempotencyKey;
@@ -78,7 +78,7 @@ public class Card {
     this.state = CardState.ACTIVE;
     this.initialBalance = initialBalance;
     this.balance = initialBalance;
-    this.issuedAt = new IssuedAt(now);
+    this.issuedAt = issuedAt;
   }
 
   /**
@@ -105,7 +105,7 @@ public class Card {
         Objects.requireNonNull(number, "number"),
         expiry,
         Objects.requireNonNull(initialBalance, "initialBalance"),
-        Objects.requireNonNull(now, "now"));
+        new IssuedAt(now));
   }
 
   public boolean isHeldBy(UserId userId) {

@@ -43,14 +43,20 @@ public class User {
   /** For JPA only. */
   protected User() {}
 
-  private User(UserId id, Username username, PasswordHash passwordHash, Role role, Instant now) {
+  private User(
+      UserId id,
+      Username username,
+      PasswordHash passwordHash,
+      Role role,
+      RegisteredAt registeredAt,
+      PasswordChangedAt passwordChangedAt) {
     this.id = id;
     this.username = username;
     this.passwordHash = passwordHash;
     this.role = role;
     this.status = UserStatus.ACTIVE;
-    this.registeredAt = new RegisteredAt(now);
-    this.passwordChangedAt = new PasswordChangedAt(now);
+    this.registeredAt = registeredAt;
+    this.passwordChangedAt = passwordChangedAt;
   }
 
   /** An admin registers a user, active from the start; the password counts as set now. */
@@ -61,7 +67,8 @@ public class User {
         Objects.requireNonNull(username, "username"),
         Objects.requireNonNull(passwordHash, "passwordHash"),
         Objects.requireNonNull(role, "role"),
-        Objects.requireNonNull(now, "now"));
+        new RegisteredAt(now),
+        new PasswordChangedAt(now));
   }
 
   /**
