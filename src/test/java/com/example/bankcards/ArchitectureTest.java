@@ -222,6 +222,18 @@ class ArchitectureTest {
   }
 
   @Test
+  void theUtilitiesArePlainJava() {
+    classes()
+        .that()
+        .resideInAPackage(UTIL)
+        .should()
+        .onlyDependOnClassesThat()
+        .resideInAnyPackage(UTIL, "java..", "javax.crypto..", "org.jspecify.annotations..")
+        .because("the cipher and the hash need nothing but the JDK")
+        .check(CLASSES);
+  }
+
+  @Test
   void theDomainAndTheServicesKnowNoHttp() {
     noClasses()
         .that()
