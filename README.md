@@ -97,11 +97,11 @@ or `make down`. It stops the stack and deletes the database volume, so the next 
 | `make requirement R=R15` | Every test of one requirement |
 | `make smoke` | The composed stack, the walkthrough above, the smoke tests and a graceful stop, in a Compose project of its own; it ends by removing that stack and its data, and leaves the stack of `make run` alone. While another stack holds the ports, give it others: `APP_PORT=18080 DB_PORT=15432 make smoke` |
 
-To run the service from an IDE against the composed database, start PostgreSQL alone and give the service the profile and the password:
+To run the service from an IDE against the composed database, start PostgreSQL alone and give the service the development values of `.env.example`, the profile and the password:
 
 ```sh
 docker compose up --wait postgres
-SPRING_PROFILES_ACTIVE=dev SPRING_DATASOURCE_PASSWORD=dev-only-database-password ./mvnw spring-boot:run
+(set -a; . ./.env.example; SPRING_PROFILES_ACTIVE=dev SPRING_DATASOURCE_PASSWORD=dev-only-database-password ./mvnw spring-boot:run)
 ```
 
 The default database URL names `localhost:5432`. With another `DB_PORT`, set `SPRING_DATASOURCE_URL` too, for example `jdbc:postgresql://localhost:15432/bank`.

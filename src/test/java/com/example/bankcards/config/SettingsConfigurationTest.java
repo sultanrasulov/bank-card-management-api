@@ -12,10 +12,16 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 class SettingsConfigurationTest {
 
+  // Valid card keys, which every start now needs.
+  private static final String[] CARD_KEYS = {
+    "bank.card.encryption-key=" + CardKeysTest.key(1), "bank.card.hash-key=" + CardKeysTest.key(2)
+  };
+
   private final ApplicationContextRunner runner =
       new ApplicationContextRunner()
           .withUserConfiguration(SettingsConfiguration.class, TimeConfiguration.class)
-          .withPropertyValues("bank.time-zone=Europe/Moscow");
+          .withPropertyValues("bank.time-zone=Europe/Moscow")
+          .withPropertyValues(CARD_KEYS);
 
   @Test
   void aDevelopmentValueStopsTheStartWithoutAProfile() {
@@ -83,6 +89,7 @@ class SettingsConfigurationTest {
     new ApplicationContextRunner()
         .withInitializer(new ConfigDataApplicationContextInitializer())
         .withUserConfiguration(SettingsConfiguration.class)
+        .withPropertyValues(CARD_KEYS)
         .run(context ->
             assertThat(context.getBean(BankProperties.class).timeZone())
                 .isEqualTo(ZoneId.of("Europe/Moscow")));
