@@ -4,6 +4,7 @@ import static com.tngtech.archunit.lang.conditions.ArchConditions.haveSimpleName
 import static com.tngtech.archunit.lang.conditions.ArchConditions.implement;
 import static com.tngtech.archunit.lang.conditions.ArchConditions.resideInAPackage;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.codeUnits;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 import static com.tngtech.archunit.library.GeneralCodingRules.NO_CLASSES_SHOULD_ACCESS_STANDARD_STREAMS;
@@ -12,13 +13,18 @@ import static com.tngtech.archunit.library.GeneralCodingRules.NO_CLASSES_SHOULD_
 import static com.tngtech.archunit.library.GeneralCodingRules.NO_CLASSES_SHOULD_USE_JAVA_UTIL_LOGGING;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
+import com.example.bankcards.entity.DomainException;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.AccessTarget.CodeUnitAccessTarget;
 import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaCodeUnit;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchCondition;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.Calendar;
@@ -199,6 +205,60 @@ class ArchitectureTest {
   }
 
   @Test
+  void theDomainModelIsPlainJavaWithPersistenceAnnotations() {
+    classes()
+        .that()
+        .resideInAPackage(ENTITY)
+        .should()
+        .onlyDependOnClassesThat()
+        .resideInAnyPackage(
+            ENTITY,
+            "java..",
+            "jakarta.persistence..",
+            "org.hibernate.annotations..",
+            "org.jspecify.annotations..")
+        .because("the domain model depends on no framework but its mapping")
+        .check(CLASSES);
+  }
+
+  @Test
+  void theDomainAndTheServicesKnowNoHttp() {
+    noClasses()
+        .that()
+        .resideInAnyPackage(ENTITY, SERVICE)
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "jakarta.servlet..", "org.springframework.web..", "org.springframework.http..")
+        .because("HTTP stays in the adapters")
+        .check(CLASSES);
+  }
+
+  @Test
+  void theDomainDeclaresNoCheckedException() {
+    codeUnits()
+        .that()
+        .areDeclaredInClassesThat()
+        .resideInAPackage(ENTITY)
+        .should(DECLARE_NO_CHECKED_EXCEPTION)
+        .because("Spring rolls a transaction back only on an unchecked exception")
+        .check(CLASSES);
+  }
+
+  @Test
+  void everyExceptionOfTheDomainIsTheDomainException() {
+    classes()
+        .that()
+        .resideInAPackage(ENTITY)
+        .and()
+        .areAssignableTo(Throwable.class)
+        .should()
+        .beAssignableTo(DomainException.class)
+        .because("the error boundary maps a domain error by its code")
+        .check(CLASSES);
+  }
+
+  @Test
   void noFieldInjection() {
     NO_CLASSES_SHOULD_USE_FIELD_INJECTION.check(CLASSES);
   }
@@ -217,6 +277,21 @@ class ArchitectureTest {
   void noGenericExceptions() {
     NO_CLASSES_SHOULD_THROW_GENERIC_EXCEPTIONS.check(CLASSES);
   }
+
+  private static final ArchCondition<JavaCodeUnit> DECLARE_NO_CHECKED_EXCEPTION =
+      new ArchCondition<>("declare no checked exception") {
+        @Override
+        public void check(JavaCodeUnit codeUnit, ConditionEvents events) {
+          codeUnit.getThrowsClause().getTypes().stream()
+              .filter(type -> !type.isAssignableTo(RuntimeException.class))
+              .filter(type -> !type.isAssignableTo(Error.class))
+              .forEach(type ->
+                  events.add(
+                      SimpleConditionEvent.violated(
+                          codeUnit,
+                          codeUnit.getFullName() + " declares the checked " + type.getName())));
+        }
+      };
 
   private static boolean readsTheSystemClockOrZone(CodeUnitAccessTarget target) {
     JavaClass owner = target.getOwner();

@@ -83,7 +83,6 @@ Commit: `feat(entity): add the value objects, event times and errors`
 - `Ids`, `UserId`, `CardId`, `IdempotencyKey`;
 - `Money`, `CardNumber` (`generate(bin, RandomGenerator)`, the Luhn check digit, the mask), `ExpiryDate`, `Username`, `PasswordHash`;
 - the sealed `EventTime` with `RegisteredAt`, `PasswordChangedAt`, `IssuedAt`, `ClosedAt`;
-- `Role`, `UserStatus`, `CardState`, `CardStatus`;
 - `DomainException` and the enumeration of domain codes, with the codes the value objects throw: `money.invalid`, `username.invalid`, `identifier.invalid`;
 - `ErrorCatalogTest` reads the enumeration;
 - the ArchUnit rules that `entity` now gives something to check: its libraries (the JDK, `jakarta.persistence`, `org.hibernate.annotations`, JSpecify); no checked exception, and every exception extends `DomainException`; no HTTP type.
@@ -224,6 +223,7 @@ Commit: `feat(repository): map users and cards`
 **Goal:** the first integration test of phase 2 (§2.8, #147) settles the typed-identifier mapping, and `User` and `Card` are persisted in their creation form.
 
 **Scope:**
+- `Role`, `UserStatus` and `CardState`, which the creation form holds;
 - `User.register`, and `User.issueCard`, which creates the card through its package-private `Card.issue`, with their checks and the codes `user.cardholder_not_customer`, `user.cardholder_not_active`, `card.expiry_date_in_past`;
 - the JPA mapping of both aggregates: tables, `@Version` as `Long`, `@Column(updatable = false)` on the fields §2.5 lists, enumerations as strings;
 - the converters in `entity` (identifiers, `EventTimeConverter` and its four subclasses, `Money`, `ExpiryDate`, `Username`, `IdempotencyKey`, `PasswordHash`), and the converter in `repository` that encrypts the card number, applied automatically, which Hibernate gets from Spring with the cipher of Task 4;
@@ -313,7 +313,7 @@ Commit: `feat(card): add the card's lifecycle and money`
 
 **Goal:** every remaining method of `Card` in §2.3, with its rules and codes.
 
-**Scope:** `status(today)`, `block`, `activate`, `requireDebitable`, `requireCreditable`, `debit`, `credit`, `close`, `sameIssue`, `isHeldBy`; the codes `card.not_active`, `card.not_blocked`, `card.insufficient_funds`, `card.balance_limit_exceeded`, `card.has_balance`, `transfer.non_positive_amount`.
+**Scope:** `CardStatus`, `status(today)`, `block`, `activate`, `requireDebitable`, `requireCreditable`, `debit`, `credit`, `close`, `sameIssue`, `isHeldBy`; the codes `card.not_active`, `card.not_blocked`, `card.insufficient_funds`, `card.balance_limit_exceeded`, `card.has_balance`, `transfer.non_positive_amount`.
 
 **Rules:** design §2.3, §2.4, §2.5, #148: check, then change; `requireCreditable` checks the limit through a method of `Money` that throws nothing, never through `plus`.
 
@@ -351,7 +351,7 @@ Commit: `docs(design): mark the domain model delivered`
 Found while planning or building phase 2 and owned by a later plan, which takes each line over.
 
 **Phase 3**
-- The HTTP mapping of the domain codes, an exhaustive `switch` over their enumeration in `exception`.
+- The HTTP mapping of the domain codes, an exhaustive `switch` over their enumeration in `exception`; `ErrorCatalogTest` then reads that mapping instead of its own `statusOf`.
 - MapStruct between typed identifiers and `UUID`, proved by the first mapper (#147).
 - The generator of UUID version 7, with the first service that creates an aggregate.
 
