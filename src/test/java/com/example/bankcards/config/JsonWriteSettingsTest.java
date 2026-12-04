@@ -23,6 +23,18 @@ class JsonWriteSettingsTest {
 
   record Moment(Instant at) {}
 
+  // Its text form differs from its name, so a test tells which of the two is written.
+  enum Colour {
+    RED;
+
+    @Override
+    public String toString() {
+      return "red";
+    }
+  }
+
+  record Painted(Colour colour) {}
+
   // A class with fields, as a problem document is; record components keep their order anyway.
   static final class Declared {
     private final String zebra = "z";
@@ -52,6 +64,13 @@ class JsonWriteSettingsTest {
                     .getBean(JsonMapper.class)
                     .writeValueAsString(new Moment(Instant.parse("2026-06-15T09:00:00.123456Z"))))
             .isEqualTo("{\"at\":\"2026-06-15T09:00:00.123456Z\"}"));
+  }
+
+  @Test
+  void anEnumIsWrittenByItsName() {
+    runner.run(context ->
+        assertThat(context.getBean(JsonMapper.class).writeValueAsString(new Painted(Colour.RED)))
+            .isEqualTo("{\"colour\":\"RED\"}"));
   }
 
   @Test

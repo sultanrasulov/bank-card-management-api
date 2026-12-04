@@ -115,6 +115,8 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - Testcontainers 2 renamed its modules: `org.testcontainers:testcontainers-postgresql` and `testcontainers-junit-jupiter`.
 - Testcontainers reads `name:tag@sha256:…` as a repository named `name:tag` and refuses it as a substitute for `name`; the test configuration drops the tag and keeps the digest.
 - Jackson 3 moved databind to `tools.jackson.*`; its annotations stay in `com.fasterxml.jackson.annotation`.
+- Jackson's `ALLOW_COERCION_OF_SCALARS` off still reads a JSON number or boolean into a `String` field, and a number into an enum as its position; a coercion config for `LogicalType.Textual` in `config` refuses the first, `EnumFeature.FAIL_ON_NUMBERS_FOR_ENUMS` the second (design §4.1).
+- At `DEBUG`, Spring MVC's `HandlerMethod` and `ExceptionHandlerExceptionResolver` loggers write Jackson's message, which quotes the value it could not read (`Cannot coerce Integer value (987654321)`): a password sent as a number would reach the log. Never turn on `DEBUG` for `org.springframework.web` in a profile or a test.
 - Jackson 3 sorts a class's properties alphabetically by default (record components keep their order); `application.yml` turns it off, and a test checks the order on a class, not a record.
 - Spring 7's `ProblemDetail` leaves `type` out unless it is set; the error boundary sets `about:blank` itself.
 - An exception that leaves a filter is logged again by Tomcat's `dispatcherServlet` logger, without the request id, and `ResponseEntityExceptionHandler` logs a rejected method at WARN; both are silenced, so an error is logged once, at the boundary.

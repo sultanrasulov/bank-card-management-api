@@ -32,7 +32,35 @@ spring:
       # Members in the order a type declares them, as the design's examples show; Jackson 3 would
       # sort them by name.
       sort-properties-alphabetically: false
+      # A value has one form: a number is no string, and a string no number or boolean.
+      allow-coercion-of-scalars: false
+      # An enum name has one spelling.
+      accept-case-insensitive-enums: false
+    deserialization:
+      # A misspelled property is an error, not a value silently dropped.
+      fail-on-unknown-properties: true
+      # A value followed by more text is not one JSON document.
+      fail-on-trailing-tokens: true
+      # A fraction is no whole number; 1.9 would become 1.
+      accept-float-as-int: false
+    read:
+      # A property named twice would mean one thing to a parser that keeps the first and another
+      # to one that keeps the last.
+      strict-duplicate-detection: true
+    factory:
+      constraints:
+        read:
+          # The largest request holds a few short strings; a longer one is never legitimate, and the
+          # parser stops at the limit instead of reading on.
+          max-string-length: 1024
+          max-nesting-depth: 10
     datatype:
+      enum:
+        # A number is no enum name; it would pick a constant by its position, the first role for 0.
+        fail-on-numbers-for-enums: true
+        # An enum is read and written by its name, whatever its toString returns.
+        read-enums-using-to-string: false
+        write-enums-using-to-string: false
       datetime:
         write-dates-as-timestamps: false
   servlet:

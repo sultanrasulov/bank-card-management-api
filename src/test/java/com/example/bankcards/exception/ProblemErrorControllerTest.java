@@ -27,7 +27,9 @@ class ProblemErrorControllerTest {
     "403, auth.forbidden",
     "404, request.not_found",
     "405, request.method_not_allowed",
+    "406, request.not_acceptable",
     "413, request.too_large",
+    "415, request.unsupported_media_type",
     "500, internal",
     "503, internal",
     "418, internal"

@@ -55,8 +55,10 @@ components:
           - request.invalid
           - request.malformed
           - request.method_not_allowed
+          - request.not_acceptable
           - request.not_found
           - request.too_large
+          - request.unsupported_media_type
         detail:
           type: string
           description: For people; it may change

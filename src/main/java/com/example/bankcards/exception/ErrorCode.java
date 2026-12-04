@@ -18,6 +18,14 @@ public enum ErrorCode {
       "request.method_not_allowed",
       HttpStatus.METHOD_NOT_ALLOWED,
       "This path does not accept the request's method"),
+  REQUEST_NOT_ACCEPTABLE(
+      "request.not_acceptable",
+      HttpStatus.NOT_ACCEPTABLE,
+      "The response is available only as JSON"),
+  REQUEST_UNSUPPORTED_MEDIA_TYPE(
+      "request.unsupported_media_type",
+      HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+      "The request body must be JSON"),
   REQUEST_TOO_LARGE(
       "request.too_large", HttpStatus.CONTENT_TOO_LARGE, "The request body is too large"),
   AUTH_INVALID_CREDENTIALS(
@@ -36,7 +44,9 @@ public enum ErrorCode {
           403, AUTH_FORBIDDEN,
           404, REQUEST_NOT_FOUND,
           405, REQUEST_METHOD_NOT_ALLOWED,
-          413, REQUEST_TOO_LARGE);
+          406, REQUEST_NOT_ACCEPTABLE,
+          413, REQUEST_TOO_LARGE,
+          415, REQUEST_UNSUPPORTED_MEDIA_TYPE);
 
   private final String code;
   private final HttpStatus status;
