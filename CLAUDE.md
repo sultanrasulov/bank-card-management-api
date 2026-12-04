@@ -9,7 +9,7 @@ Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact versi
 - HTTP: Spring Web MVC. JSON: the Jackson 3 of Spring Boot 4, every behavior configured explicitly (design §4.1).
 - Security: Spring Security with the OAuth2 Resource Server (Nimbus) for JWT, HS256 (design §5.2).
 - Persistence: Spring Data JPA on Hibernate 7, the PostgreSQL driver in `compile` scope; Liquibase YAML changelogs in `src/main/resources/db/migration`.
-- Mapping: MapStruct with `unmappedTargetPolicy = ERROR`. No Lombok: the Enforcer bans it.
+- Mapping: mappers written by hand in `dto`; each builds a response record through its canonical constructor, so a component left unset does not compile (design #165). No Lombok: the Enforcer bans it.
 - Nullness: JSpecify annotations, checked by NullAway under Error Prone.
 - API documentation: springdoc-openapi; `docs/openapi.yaml` is generated and committed (design §8).
 - Tests: JUnit Jupiter 6, AssertJ, Mockito only in service and controller slice tests, Testcontainers for PostgreSQL, ArchUnit's core artifact.
@@ -30,11 +30,11 @@ The code lives in the starter's packages under `com.example.bankcards`; each pac
 - `entity`: the domain model. Aggregates, value objects, `FundsTransfer`, the domain error and its codes, converters that need nothing but their type. JDK, `jakarta.persistence`, `org.hibernate.annotations` and JSpecify only; no Spring; never reads the clock.
 - `service`: application services, one public method per use case and per transaction. Takes typed identifiers and value objects, returns aggregates, read models (`CardView`) or pages of them. No HTTP types; no try/catch; no `@Service` calls another.
 - `repository`: Spring Data repositories, locking queries, the native queries of `card_number_hashes`, the Hibernate types of the typed identifiers, the encrypting converter of the card number.
-- `controller`: REST controllers. Validate, convert `UUID`s and amounts to domain types, call one service method, map the result. Never a repository; no domain type in a signature.
-- `dto`: request and response records, `Valid<Value>` constraints, MapStruct mappers.
-- `security`: the filter chain, tokens, the per-request load of the user, the throttle, the request-context filter after authentication, and the request-context, access-log and request-size filters before the chain, registered by `config`.
+- `controller`: REST controllers. Validate, convert `UUID`s and amounts to domain types, call one service method (at login, the login component of `security`; at the own password change, after the throttle's reservation), map the result. Never a repository; no domain type in a signature.
+- `dto`: request and response records, `Valid<Value>` constraints, mappers written by hand.
+- `security`: the filter chain, tokens, the per-request load of the user, the login, the factory of the password encoder, the throttle, the request-context filter after authentication, and the request-context, access-log and request-size filters before the chain, registered by `config`.
 - `exception`: the `@RestControllerAdvice`, the `ErrorController` for `/error`, the constraint translator (the only class that imports `org.postgresql`).
-- `util`: the AES-GCM cipher and the HMAC hash. JDK only.
+- `util`: the AES-GCM cipher, the HMAC hash and the UUID version 7 generator. JDK only.
 - `config`: the composition root. Only here `@Value` and `@ConfigurationProperties`; nothing depends on `config`.
 
 Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of design §3.4; a rule arrives with the phase that brings its classes, and is never disabled with `allowEmptyShould` (design §11.1).
@@ -135,8 +135,7 @@ Dependencies point toward `entity`. No cycles. ArchUnit checks every rule of des
 - `new BigDecimal(String)` reads any Unicode digit (`"١٠"` is 10), while a regex `\d` matches ASCII only: an amount from outside enters only through `Money.parse`, whose pattern is the guard.
 - JaCoCo counts an enum's constants as lines of its static initializer: an enum no test loads pulls `entity` below its threshold, so an enum arrives with the first behavior that uses it.
 - ArchUnit's `onlyBeCalled()` sees calls only, not a constructor or method reference such as `IssuedAt::new`; a rule over who makes a type reads `getAccessesToSelf()`. A field initializer compiles into every constructor, the JPA one included, so it counts as a writer.
-- MapStruct's `@Generated` has source retention, so ArchUnit sees `…MapperImpl` without it; the naming rule exempts those classes by name (design §3.4).
-- BCrypt reads 72 bytes: `encode` throws above them, and `matches` compares only the first 72. Validate passwords as 8 to 72 bytes in UTF-8, at login too (design §4.1).
+- BCrypt reads 72 bytes: `encode` throws above them, and `matches` compares only the first 72. It turns a password into bytes with `String.getBytes(UTF_8)`, which writes a lone surrogate as `?`, so two different passwords would share one hash. Every password goes through `Password`, at login too: NFKC, at least 15 code points, at most 72 bytes in UTF-8, well-formed UTF-16 (design §4.1).
 - `DaoAuthenticationProvider` checks a disabled user before the password. The status check belongs in the post-authentication checks (design §5.1).
 - `PasswordEncoderFactories.createDelegatingPasswordEncoder()` fixes the BCrypt cost at 10; assemble `DelegatingPasswordEncoder` by hand (design §5.1).
 - Without a `JwtDecoder`, Spring Boot creates an in-memory user and logs its generated password; exclude `UserDetailsServiceAutoConfiguration` (design §11.2).
