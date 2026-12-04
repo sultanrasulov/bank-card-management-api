@@ -16,6 +16,7 @@ public final class FailingFilter extends OncePerRequestFilter {
 
   public static final String PATTERN = "/test/*";
   public static final String THROWS = "/test/failing-filter";
+  public static final String THROWS_AFTER_AUTHENTICATION = "/api/v1/me/failing-filter";
   public static final String SENDS_400 = "/test/send-error-400";
   public static final String SECRET = "text-of-the-exception-a-client-must-not-see";
 
@@ -24,7 +25,7 @@ public final class FailingFilter extends OncePerRequestFilter {
       HttpServletRequest request, HttpServletResponse response, FilterChain chain)
       throws ServletException, IOException {
     switch (request.getRequestURI()) {
-      case THROWS -> throw new IllegalStateException(SECRET);
+      case THROWS, THROWS_AFTER_AUTHENTICATION -> throw new IllegalStateException(SECRET);
       case SENDS_400 -> response.sendError(HttpServletResponse.SC_BAD_REQUEST, SECRET);
       default -> chain.doFilter(request, response);
     }

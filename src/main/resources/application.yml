@@ -87,9 +87,12 @@ logging:
 
 bank:
   time-zone: Europe/Moscow
+  token:
+    ttl: 30m
 
 ---
-# A developer at a terminal reads plain text, with the request's context on every line.
+# A developer at a terminal reads plain text, with the request's context on every line and, after
+# it, an event's own fields, which the JSON format writes as fields of their own.
 spring:
   config:
     activate:
@@ -99,4 +102,4 @@ logging:
     format:
       console: ""
   pattern:
-    correlation: "[%X{http.request.id:-} %X{client.address:-}] "
+    correlation: "[%X{http.request.id:-} %X{client.address:-} %X{user.id:-}%replace( %kvp){'^ $', ''}] "

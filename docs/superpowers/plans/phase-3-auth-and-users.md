@@ -214,14 +214,14 @@ Commit: `feat(security): check tokens and roles on every request`
 - **Settings:**
   - the record `bank.token`, nested in `BankProperties` with `@Valid @DefaultValue` as `card` is, so a missing key is named;
   - `signing-key`, a `Secret` with `@ValidKey`;
-  - `ttl`, 30 minutes;
+  - `ttl`, 30 minutes, between 1 second and 30 minutes (#173);
   - `@DistinctKeys` moves to `BankProperties` and compares the three keys (#166);
   - `BANK_TOKEN_SIGNING_KEY` in `.env.example`;
   - `TestKeys` draws the third key;
   - `TokenSettings(ttl)` in `security`.
 - **Encoder and decoder:** `config` builds the `JwtEncoder` and the `JwtDecoder` from the key through factories in `security`. The validators therefore live in `security`, and the key never travels as a string.
   - The decoder is `NimbusJwtDecoder.withSecretKey`, which accepts HS256 only.
-  - The validators: `typ`; `iss`; `exp` with zero skew on the shared `Clock`; `iat` present.
+  - The validators: `typ`; `iss`; `exp` with zero skew on the shared `Clock`, a token refused from its `exp` on; `iat` present, a missing `iat` kept missing by the claim converter (#172).
 - **Token issuer:** the claims `iss`, `sub`, `iat` and `exp`, with the header `typ: JWT`, issued through `JwtEncoder` and `JwtClaimsSet`.
 - **Per-request load:** the converter loads the user by `sub` through `findById` into `CurrentUser(UserId, Role)`, with its `ROLE_` authority. It refuses with `InvalidBearerTokenException`:
   - a missing user;
@@ -237,7 +237,7 @@ Commit: `feat(security): check tokens and roles on every request`
 - **Build:** the JaCoCo exclusion of `…MapperImpl` is removed, so the build matches §10.4.
 - **For tests:** a helper that issues a token for a user at a given instant; users come from the builders.
 
-**Rules:** design §5.2, §5.3, §7.2, §7.3, #12, #28, #80, #89, #157, #158, #163, #166.
+**Rules:** design §5.2, §5.3, §7.2, §7.3, #12, #28, #80, #89, #157, #158, #163, #166, #172, #173.
 
 **Provides:** `CurrentUser`, the token issuer, the helper for test tokens.
 

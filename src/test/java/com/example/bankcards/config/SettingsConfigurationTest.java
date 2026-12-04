@@ -12,16 +12,14 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 class SettingsConfigurationTest {
 
-  // Valid card keys, which every start now needs.
-  private static final String[] CARD_KEYS = {
-    "bank.card.encryption-key=" + CardKeysTest.key(1), "bank.card.hash-key=" + CardKeysTest.key(2)
-  };
+  // Valid keys and a token lifetime, which every start now needs.
+  private static final String[] KEYS = BindingErrors.validKeys();
 
   private final ApplicationContextRunner runner =
       new ApplicationContextRunner()
           .withUserConfiguration(SettingsConfiguration.class, TimeConfiguration.class)
           .withPropertyValues("bank.time-zone=Europe/Moscow")
-          .withPropertyValues(CARD_KEYS);
+          .withPropertyValues(KEYS);
 
   @Test
   void aDevelopmentValueStopsTheStartWithoutAProfile() {
@@ -51,7 +49,7 @@ class SettingsConfigurationTest {
   void aDevelopmentValuePassesInTheDevProfile() {
     runner
         .withPropertyValues(
-            "spring.profiles.active=dev", "bank.token.signing-key=dev-only-signing-key")
+            "spring.profiles.active=dev", "spring.datasource.password=dev-only-database-password")
         .run(context -> assertThat(context).hasNotFailed());
   }
 
@@ -89,7 +87,7 @@ class SettingsConfigurationTest {
     new ApplicationContextRunner()
         .withInitializer(new ConfigDataApplicationContextInitializer())
         .withUserConfiguration(SettingsConfiguration.class)
-        .withPropertyValues(CARD_KEYS)
+        .withPropertyValues(KEYS)
         .run(context ->
             assertThat(context.getBean(BankProperties.class).timeZone())
                 .isEqualTo(ZoneId.of("Europe/Moscow")));

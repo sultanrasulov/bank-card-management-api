@@ -9,6 +9,8 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -27,8 +29,12 @@ final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
   private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
-  // RFC 6750, section 3: a request without credentials is challenged with the scheme alone.
-  private static final HttpHeaders BEARER_CHALLENGE = HttpHeaders.readOnlyHttpHeaders(challenge());
+  // Every 401 is challenged (RFC 9110, section 15.5.2): a request without a token with the scheme
+  // alone, one whose token was refused with invalid_token (RFC 6750, section 3.1). No description
+  // follows, so the answer does not tell why; the audit log does.
+  private static final HttpHeaders BEARER_CHALLENGE = challenge("Bearer");
+  private static final HttpHeaders INVALID_TOKEN_CHALLENGE =
+      challenge("Bearer error=\"" + OAuth2ErrorCodes.INVALID_TOKEN + "\"");
 
   @ExceptionHandler(Exception.class)
   ResponseEntity<Object> handleUnexpected(Exception exception, HttpServletRequest request) {
@@ -38,7 +44,12 @@ final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   @ExceptionHandler(AuthenticationException.class)
   ResponseEntity<Object> handleUnauthenticated(
       AuthenticationException exception, HttpServletRequest request) {
-    return answer(ErrorCode.AUTH_UNAUTHENTICATED, exception, request, BEARER_CHALLENGE);
+    HttpHeaders challenge =
+        exception instanceof OAuth2AuthenticationException refused
+                && OAuth2ErrorCodes.INVALID_TOKEN.equals(refused.getError().getErrorCode())
+            ? INVALID_TOKEN_CHALLENGE
+            : BEARER_CHALLENGE;
+    return answer(ErrorCode.AUTH_UNAUTHENTICATED, exception, request, challenge);
   }
 
   @ExceptionHandler(AccessDeniedException.class)
@@ -91,9 +102,9 @@ final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     return Problems.response(code, status, request.getRequestURI(), headers);
   }
 
-  private static HttpHeaders challenge() {
+  private static HttpHeaders challenge(String value) {
     HttpHeaders headers = new HttpHeaders();
-    headers.set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-    return headers;
+    headers.set(HttpHeaders.WWW_AUTHENTICATE, value);
+    return HttpHeaders.readOnlyHttpHeaders(headers);
   }
 }

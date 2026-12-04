@@ -2,6 +2,7 @@ package com.example.bankcards;
 
 import org.hibernate.cfg.AvailableSettings;
 import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -13,7 +14,7 @@ import org.testcontainers.utility.DockerImageName;
 
 /**
  * The beans the one integration-test context adds: its database, its clock, the recorder of
- * Hibernate's statements and a failing filter.
+ * Hibernate's statements and two failing filters.
  */
 @TestConfiguration(proxyBeanMethods = false)
 class IntegrationTestConfiguration {
@@ -56,6 +57,17 @@ class IntegrationTestConfiguration {
         new FilterRegistrationBean<>(new FailingFilter());
     registration.addUrlPatterns(FailingFilter.PATTERN);
     registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
+    return registration;
+  }
+
+  // On one path under the cardholder's paths, after Spring Security's chain, as a fault of the code
+  // a token reaches: the container's error page then runs after authentication.
+  @Bean
+  FilterRegistrationBean<FailingFilter> failingFilterAfterAuthentication() {
+    FilterRegistrationBean<FailingFilter> registration =
+        new FilterRegistrationBean<>(new FailingFilter());
+    registration.addUrlPatterns(FailingFilter.THROWS_AFTER_AUTHENTICATION);
+    registration.setOrder(SecurityFilterProperties.DEFAULT_FILTER_ORDER + 1);
     return registration;
   }
 }

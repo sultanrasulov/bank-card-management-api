@@ -15,7 +15,10 @@ import org.springframework.core.env.MapPropertySource;
 final class TestKeys implements ApplicationContextInitializer<ConfigurableApplicationContext> {
 
   private static final Map<String, Object> KEYS =
-      Map.of("bank.card.encryption-key", draw(), "bank.card.hash-key", draw());
+      Map.of(
+          "bank.card.encryption-key", draw(),
+          "bank.card.hash-key", draw(),
+          "bank.token.signing-key", draw());
 
   @Override
   public void initialize(ConfigurableApplicationContext context) {

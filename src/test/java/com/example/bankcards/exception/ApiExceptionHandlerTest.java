@@ -17,6 +17,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.context.request.ServletWebRequest;
@@ -73,6 +74,18 @@ class ApiExceptionHandlerTest {
     problem(response, 401, "auth.unauthenticated");
     assertThat(Objects.requireNonNull(response).getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE))
         .isEqualTo("Bearer");
+  }
+
+  // The description of the library's exception would tell why the token failed; it never leaves.
+  @Test
+  void aCallerWhoseTokenIsRefusedIsChallengedWithInvalidToken() {
+    ResponseEntity<Object> response =
+        handler.handleUnauthenticated(new InvalidBearerTokenException("secret-value"), request);
+
+    assertThat(problem(response, 401, "auth.unauthenticated").getDetail())
+        .doesNotContain("secret-value");
+    assertThat(Objects.requireNonNull(response).getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE))
+        .isEqualTo("Bearer error=\"invalid_token\"");
   }
 
   @Test

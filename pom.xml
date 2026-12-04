@@ -74,7 +74,7 @@
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-security</artifactId>
+      <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -258,7 +258,6 @@
         <configuration>
           <excludes>
             <exclude>com/example/bankcards/BankCardsApplication.class</exclude>
-            <exclude>**/*MapperImpl.class</exclude>
           </excludes>
         </configuration>
         <executions>
