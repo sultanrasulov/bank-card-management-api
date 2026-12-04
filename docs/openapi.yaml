@@ -8,9 +8,19 @@ servers:
 - url: /
 security:
 - bearerAuth: []
+tags:
+- description: Logging in
+  name: auth
+- description: "The caller's own cards, transfers, block requests and password"
+  name: me
+- description: "Users, cards and block requests, managed by a bank employee"
+  name: admin
 paths:
   /api/v1/auth/login:
     post:
+      description: "Issues an access token for a username and a password. A wrong\
+        \ password, an unknown username and a suspended user get one answer. Requirements:\
+        \ R4."
       operationId: logIn
       requestBody:
         content:
@@ -21,21 +31,132 @@ paths:
       responses:
         "200":
           content:
-            '*/*':
+            application/json:
               schema:
                 $ref: "#/components/schemas/TokenResponse"
           description: OK
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/ContentTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security: []
+      summary: Log in
       tags:
-      - auth-controller
+      - auth
 components:
+  headers:
+    Retry-After:
+      description: The seconds to wait before the next attempt
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+    WWW-Authenticate:
+      description: The challenge of every 401; a refused token adds error="invalid_token"
+      schema:
+        type: string
+        example: Bearer
+    X-Request-Id:
+      description: Identifies the request in the service's log; set on every response
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+      description: "The request could not be read, or a value breaks its rule"
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+    Conflict:
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+      description: The request conflicts with the state of a resource
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+    ContentTooLarge:
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+      description: The request body is larger than 16 KB
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+    Forbidden:
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+      description: The caller's role has no access to the path
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+    InternalServerError:
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+      description: A defect; the requestId leads to its log lines
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+    NotFound:
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+      description: A resource the request names does not exist for the caller
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+    TooManyRequests:
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+      description: Too many attempts; Retry-After gives the seconds to wait
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/Retry-After"
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+    Unauthorized:
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+      description: "No valid access token, or a login with wrong credentials"
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/WWW-Authenticate"
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
   schemas:
     LoginRequest:
       type: object
       properties:
         password:
           type: string
+          example: correct-horse-battery-staple
         username:
           type: string
+          example: admin
       required:
       - password
       - username
@@ -50,7 +171,12 @@ components:
           - auth.forbidden
           - auth.invalid_credentials
           - auth.unauthenticated
-          - field.required
+          - card.balance_limit_exceeded
+          - card.expiry_date_in_past
+          - card.has_balance
+          - card.insufficient_funds
+          - card.not_active
+          - card.not_blocked
           - internal
           - request.invalid
           - request.malformed
@@ -59,6 +185,10 @@ components:
           - request.not_found
           - request.too_large
           - request.unsupported_media_type
+          - transfer.non_positive_amount
+          - user.cardholder_not_active
+          - user.cardholder_not_customer
+          - user.invalid_status_transition
         detail:
           type: string
           description: For people; it may change
@@ -71,6 +201,12 @@ components:
               code:
                 type: string
                 description: The code of the broken rule
+                x-extensible-enum:
+                - field.required
+                - identifier.invalid
+                - money.invalid
+                - password.invalid
+                - username.invalid
               detail:
                 type: string
                 description: For people; it may change
@@ -105,11 +241,18 @@ components:
       properties:
         accessToken:
           type: string
+          example: eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...
         expiresIn:
           type: integer
           format: int64
+          example: 1800
         tokenType:
           type: string
+          example: Bearer
+      required:
+      - accessToken
+      - expiresIn
+      - tokenType
   securitySchemes:
     bearerAuth:
       bearerFormat: JWT

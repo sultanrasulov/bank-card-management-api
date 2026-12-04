@@ -1,5 +1,7 @@
 package com.example.bankcards.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * An access token and how to use it.
  *
@@ -7,7 +9,11 @@ package com.example.bankcards.dto;
  * @param tokenType always {@code Bearer}
  * @param expiresIn the seconds the token stays valid
  */
-public record TokenResponse(String accessToken, String tokenType, long expiresIn) {
+public record TokenResponse(
+    // Shortened, so the example is no token at all.
+    @Schema(example = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...") String accessToken,
+    @Schema(example = "Bearer") String tokenType,
+    @Schema(example = "1800") long expiresIn) {
 
   private static final String BEARER = "Bearer";
 

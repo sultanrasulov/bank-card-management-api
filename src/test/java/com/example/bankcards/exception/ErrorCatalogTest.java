@@ -37,6 +37,42 @@ class ErrorCatalogTest {
     assertThat(problems(DesignDocument.read(), catalog)).isEmpty();
   }
 
+  // A field code appears only in errors, never as a problem's own code; the specification lists
+  // the two apart.
+  @Test
+  void theFieldCodesAreTheCodesTheDesignMarksAsFields() {
+    Set<String> marked = new TreeSet<>();
+    for (String line : DesignDocument.section(DesignDocument.read().lines().toList(), "### 4.4 ")) {
+      Matcher row = CODE_ROW.matcher(line);
+      if (row.find() && DesignDocument.cells(line).get(1).endsWith(", field")) {
+        marked.add(row.group(1));
+      }
+    }
+    List<String> defined =
+        Stream.concat(ErrorCatalog.problemCodes().stream(), ErrorCatalog.fieldCodes().stream())
+            .toList();
+
+    assertThat(ErrorCatalog.fieldCodes())
+        .containsExactlyElementsOf(marked.stream().filter(defined::contains).toList());
+  }
+
+  @Test
+  void theCatalogHoldsEveryCodeOnce() {
+    List<String> all =
+        Stream.concat(
+                Arrays.stream(ErrorCode.values()).map(ErrorCode::code),
+                Arrays.stream(DomainCode.values()).map(DomainCode::code))
+            .sorted()
+            .toList();
+
+    assertThat(
+            Stream.concat(ErrorCatalog.problemCodes().stream(), ErrorCatalog.fieldCodes().stream())
+                .sorted())
+        .containsExactlyElementsOf(all);
+    assertThat(ErrorCatalog.problemCodes()).isSorted();
+    assertThat(ErrorCatalog.fieldCodes()).isSorted();
+  }
+
   @Test
   void codesAreUnique() {
     assertThat(

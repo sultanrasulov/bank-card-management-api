@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
 import com.example.bankcards.IntegrationTest;
-import com.example.bankcards.exception.ErrorCode;
+import com.example.bankcards.entity.UserStatus;
+import com.example.bankcards.exception.ErrorCatalog;
 import java.io.IOException;
+import java.lang.reflect.RecordComponent;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -13,7 +15,10 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -103,13 +108,146 @@ class OpenApiIT {
 
   // A closed enum would make a generated client fail on a code added later.
   @Test
-  void theCodeOfAProblemListsTheCatalogAsAnExtensibleEnum() throws Exception {
-    JsonNode code = specification().at("/components/schemas/Problem/properties/code");
+  void aProblemListsItsOwnCodesAndItsErrorsTheFieldCodesAsExtensibleEnums() throws Exception {
+    JsonNode problem = specification().at("/components/schemas/Problem/properties");
+    JsonNode code = problem.get("code");
+    JsonNode fieldCode = problem.at("/errors/items/properties/code");
 
     assertThat(code.has("enum")).isFalse();
     assertThat(code.get("x-extensible-enum").valueStream().map(JsonNode::asString))
-        .containsExactlyElementsOf(
-            Arrays.stream(ErrorCode.values()).map(ErrorCode::code).sorted().toList());
+        .containsExactlyElementsOf(ErrorCatalog.problemCodes());
+    assertThat(fieldCode.has("enum")).isFalse();
+    assertThat(fieldCode.get("x-extensible-enum").valueStream().map(JsonNode::asString))
+        .containsExactlyElementsOf(ErrorCatalog.fieldCodes());
+  }
+
+  @Test
+  void loginIsPublicAndListsTheErrorsItAnswers() throws Exception {
+    JsonNode spec = specification();
+    JsonNode login = spec.at("/paths/~1api~1v1~1auth~1login/post");
+
+    assertThat(login.get("security").isArray()).isTrue();
+    assertThat(login.get("security")).isEmpty();
+    assertThat(login.get("responses").propertyNames())
+        .containsExactly("200", "400", "401", "413", "429", "500");
+    JsonNode success = login.at("/responses/200");
+    assertThat(success.get("content").propertyNames()).containsExactly("application/json");
+    assertThat(success.at("/headers/X-Request-Id/$ref").asString())
+        .isEqualTo("#/components/headers/X-Request-Id");
+    assertThat(login.at("/responses/429/$ref").asString())
+        .isEqualTo("#/components/responses/TooManyRequests");
+    assertThat(spec.at("/components/responses/TooManyRequests/headers").propertyNames())
+        .containsExactlyInAnyOrder("Retry-After", "X-Request-Id");
+    assertThat(spec.at("/components/schemas/LoginRequest/properties/password/example").asString())
+        .isNotBlank();
+    assertThat(spec.at("/components/schemas/TokenResponse/properties/expiresIn/example").asLong())
+        .isEqualTo(1800);
+  }
+
+  @Test
+  void everyPropertyOfAResponseIsRequired() throws Exception {
+    JsonNode schemas = specification().at("/components/schemas");
+
+    List<String> responses =
+        schemas.propertyNames().stream().filter(name -> name.endsWith("Response")).toList();
+    assertThat(responses).isNotEmpty();
+    for (String name : responses) {
+      JsonNode schema = schemas.get(name);
+      assertThat(schema.path("required").valueStream().map(JsonNode::asString))
+          .as(name)
+          .containsExactlyInAnyOrderElementsOf(schema.get("properties").propertyNames());
+    }
+  }
+
+  // A component the service may write as null lists "null" among its types; any other does not.
+  @Test
+  void aResponsePropertyListsNullExactlyWhenItMayBeNull() throws Exception {
+    JsonNode schemas = specification().at("/components/schemas");
+    List<String> names =
+        schemas.propertyNames().stream().filter(name -> name.endsWith("Response")).toList();
+
+    assertThat(names).isNotEmpty();
+    for (String name : names) {
+      Class<?> response = Class.forName("com.example.bankcards.dto." + name);
+      for (RecordComponent component : response.getRecordComponents()) {
+        JsonNode type = schemas.at("/" + name + "/properties/" + component.getName() + "/type");
+        boolean listsNull =
+            type.isArray() && type.valueStream().anyMatch(each -> each.asString().equals("null"));
+        assertThat(listsNull)
+            .as("%s.%s", name, component.getName())
+            .isEqualTo(component.getAnnotatedType().isAnnotationPresent(Nullable.class));
+      }
+    }
+  }
+
+  @Test
+  void a401DocumentsItsChallenge() throws Exception {
+    JsonNode spec = specification();
+
+    assertThat(
+            spec.at("/components/responses/Unauthorized/headers/WWW-Authenticate/$ref").asString())
+        .isEqualTo("#/components/headers/WWW-Authenticate");
+    assertThat(spec.at("/components/headers/WWW-Authenticate/schema/type").asString())
+        .isEqualTo("string");
+  }
+
+  // Wherever springdoc writes a user's status, the rule must have opened it; a place the rule
+  // does not walk fails here.
+  @Test
+  void noClosedEnumListsTheStatusesOfAUser() throws Exception {
+    List<String> statuses = Arrays.stream(UserStatus.values()).map(UserStatus::name).toList();
+    List<JsonNode> closed = new ArrayList<>();
+    collectEnums(specification(), closed);
+
+    assertThat(closed)
+        .noneSatisfy(values ->
+            assertThat(values.valueStream().map(JsonNode::asString).toList()).isEqualTo(statuses));
+  }
+
+  @Test
+  void theAreasAreListedInTheOrderOfTheirRoles() throws Exception {
+    JsonNode tags = specification().get("tags");
+
+    assertThat(tags.valueStream().map(tag -> tag.get("name").asString()))
+        .containsExactly("auth", "me", "admin");
+    assertThat(tags.valueStream().map(tag -> tag.path("description").asString()))
+        .allSatisfy(description -> assertThat(description).isNotBlank());
+  }
+
+  private static void collectEnums(JsonNode node, List<JsonNode> enums) {
+    if (node.isObject()) {
+      for (String name : node.propertyNames()) {
+        JsonNode child = node.get(name);
+        if (name.equals("enum") && child.isArray()) {
+          enums.add(child);
+        }
+        collectEnums(child, enums);
+      }
+    } else if (node.isArray()) {
+      node.valueStream().forEach(child -> collectEnums(child, enums));
+    }
+  }
+
+  // A reader goes from an endpoint to its requirement; an operation added later without them
+  // fails here.
+  @Test
+  void everyOperationHasTheTagOfItsAreaASummaryAndItsRequirements() throws Exception {
+    JsonNode paths = specification().get("paths");
+
+    assertThat(paths.propertyNames()).isNotEmpty();
+    for (String path : paths.propertyNames()) {
+      String area = path.substring("/api/v1/".length()).split("/", 2)[0];
+      for (String method : paths.get(path).propertyNames()) {
+        JsonNode operation = paths.get(path).get(method);
+        assertThat(operation.get("tags").valueStream().map(JsonNode::asString))
+            .as("%s %s", method, path)
+            .containsExactly(area);
+        assertThat(operation.path("summary").asString()).as("%s %s", method, path).isNotBlank();
+        assertThat(operation.path("description").asString())
+            .as("%s %s", method, path)
+            .containsPattern("Requirements: R\\d+(, R\\d+)*\\.$");
+      }
+    }
   }
 
   @ParameterizedTest

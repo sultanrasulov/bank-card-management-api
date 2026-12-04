@@ -537,6 +537,9 @@ Commit: `feat(user): list users with filters and pages`
   - `A` finds `admin`;
   - `ä` answers `username.invalid`.
 
+**Known pitfalls:**
+- **Verified:** springdoc names the schema of `PageResponse<UserResponse>` `PageResponseUserResponse`. The test of nullable response properties in `OpenApiIT` resolves a schema to its record by name and fails with `ClassNotFoundException` until it maps a generic schema to its raw record. The page's metadata is a record of its own whose name ends in `Response`: only then does it get `required`, and the ArchUnit rule on the public classes of `dto` asks that name anyway.
+
 ---
 
 ### Task 8: Changing users

@@ -7,6 +7,7 @@ import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import jakarta.validation.Constraint;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Tag;
@@ -33,6 +34,11 @@ class FieldCodesTest {
     assertThat(constraints).contains("NotNull", "ValidUsername", "ValidPassword");
     assertThat(constraints)
         .allSatisfy(constraint -> assertThat(FieldCodes.of(constraint)).as(constraint).isNotNull());
+    assertThat(constraints)
+        .allSatisfy(constraint ->
+            assertThat(ErrorCatalog.fieldCodes())
+                .as(constraint)
+                .contains(Objects.requireNonNull(FieldCodes.of(constraint)).code()));
   }
 
   @Test

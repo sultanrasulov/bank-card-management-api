@@ -6,6 +6,8 @@ import com.example.bankcards.entity.Password;
 import com.example.bankcards.entity.Username;
 import com.example.bankcards.security.AccessToken;
 import com.example.bankcards.security.Login;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -24,6 +26,12 @@ public final class AuthController {
   }
 
   /** Issues an access token for a username and a password. */
+  @Operation(
+      summary = "Log in",
+      description =
+          "Issues an access token for a username and a password. A wrong password, an unknown"
+              + " username and a suspended user get one answer. Requirements: R4.")
+  @SecurityRequirements
   @PostMapping("/login")
   public TokenResponse logIn(@Valid @RequestBody LoginRequest request) {
     AccessToken token =

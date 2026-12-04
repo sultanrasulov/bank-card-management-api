@@ -87,6 +87,11 @@ springdoc:
     enabled: true
   # Sorted keys, so the served specification and docs/openapi.yaml compare as text.
   writer-with-order-by-keys: true
+  # Every error response comes from one rule over the operations, never from the handlers of the
+  # advice, which would add each to every operation.
+  override-with-generic-response: false
+  # A success answers JSON; springdoc would otherwise write */*.
+  default-produces-media-type: application/json
 
 management:
   endpoints:

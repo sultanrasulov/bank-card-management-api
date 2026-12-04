@@ -1,5 +1,6 @@
 package com.example.bankcards.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 
 /**
@@ -9,7 +10,8 @@ import jakarta.validation.constraints.NotNull;
  * @param password the password, before it is normalized
  */
 public record LoginRequest(
-    @NotNull @ValidUsername String username, @NotNull @ValidPassword String password) {
+    @Schema(example = "admin") @NotNull @ValidUsername String username,
+    @Schema(example = "correct-horse-battery-staple") @NotNull @ValidPassword String password) {
 
   // Spring MVC writes the arguments it read at DEBUG; a password must never reach a log.
   @Override
