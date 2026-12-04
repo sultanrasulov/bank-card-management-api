@@ -8,9 +8,37 @@ servers:
 - url: /
 security:
 - bearerAuth: []
-paths: {}
+paths:
+  /api/v1/auth/login:
+    post:
+      operationId: logIn
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+          description: OK
+      tags:
+      - auth-controller
 components:
   schemas:
+    LoginRequest:
+      type: object
+      properties:
+        password:
+          type: string
+        username:
+          type: string
+      required:
+      - password
+      - username
     Problem:
       type: object
       description: "An error, as RFC 9457 defines it"
@@ -20,8 +48,11 @@ components:
           description: "The stable, machine-readable code of the error"
           x-extensible-enum:
           - auth.forbidden
+          - auth.invalid_credentials
           - auth.unauthenticated
+          - field.required
           - internal
+          - request.invalid
           - request.malformed
           - request.method_not_allowed
           - request.not_found
@@ -67,6 +98,16 @@ components:
       - status
       - title
       - type
+    TokenResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+          format: int64
+        tokenType:
+          type: string
   securitySchemes:
     bearerAuth:
       bearerFormat: JWT

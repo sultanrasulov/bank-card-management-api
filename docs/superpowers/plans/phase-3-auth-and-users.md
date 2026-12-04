@@ -390,6 +390,7 @@ Commit: `docs(api): describe errors, security and headers in the specification`
 - each operation's tag, summary and requirement numbers;
 - login's empty security requirement and its example;
 - `Problem.code` and `UserStatus` as `x-extensible-enum`;
+- `Problem` describes `errors`, whose `code` lists the field codes; `Problem.code` lists only the codes a problem itself carries;
 - the two springdoc settings.
 
 **Rules:** design §8.1, §8.2, §8.3.

@@ -89,6 +89,8 @@ bank:
   time-zone: Europe/Moscow
   token:
     ttl: 30m
+  password:
+    bcrypt-cost: 12
 
 ---
 # A developer at a terminal reads plain text, with the request's context on every line and, after

@@ -10,6 +10,9 @@ import org.springframework.http.HttpStatus;
  */
 public enum ErrorCode {
   REQUEST_MALFORMED("request.malformed", HttpStatus.BAD_REQUEST, "The request could not be read"),
+  REQUEST_INVALID(
+      "request.invalid", HttpStatus.BAD_REQUEST, "The request has values that break their rules"),
+  FIELD_REQUIRED("field.required", HttpStatus.BAD_REQUEST, "is required"),
   REQUEST_NOT_FOUND("request.not_found", HttpStatus.NOT_FOUND, "No endpoint has this path"),
   REQUEST_METHOD_NOT_ALLOWED(
       "request.method_not_allowed",
@@ -17,6 +20,8 @@ public enum ErrorCode {
       "This path does not accept the request's method"),
   REQUEST_TOO_LARGE(
       "request.too_large", HttpStatus.CONTENT_TOO_LARGE, "The request body is too large"),
+  AUTH_INVALID_CREDENTIALS(
+      "auth.invalid_credentials", HttpStatus.UNAUTHORIZED, "The username or the password is wrong"),
   AUTH_UNAUTHENTICATED(
       "auth.unauthenticated", HttpStatus.UNAUTHORIZED, "A valid access token is required"),
   AUTH_FORBIDDEN("auth.forbidden", HttpStatus.FORBIDDEN, "The caller's role has no access here"),

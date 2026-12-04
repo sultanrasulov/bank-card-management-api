@@ -19,16 +19,19 @@ import org.springframework.test.context.ContextConfiguration;
  *
  * <p>The service's keys are drawn for the run by {@link TestKeys}. The lock timeout is one second,
  * so a lock test finishes quickly; it is set where production sets it, because the session that
- * waits for a lock is the application's.
+ * waits for a lock is the application's. BCrypt runs at its lowest cost, so a login takes
+ * milliseconds.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties =
-        "spring.datasource.hikari.data-source-properties.options="
-            + "-c lock_timeout=1s -c idle_in_transaction_session_timeout=30s")
+    properties = {
+      "spring.datasource.hikari.data-source-properties.options="
+          + "-c lock_timeout=1s -c idle_in_transaction_session_timeout=30s",
+      "bank.password.bcrypt-cost=4"
+    })
 @ContextConfiguration(initializers = TestKeys.class)
 @Import(IntegrationTestConfiguration.class)
 @ExtendWith(ResetExtension.class)

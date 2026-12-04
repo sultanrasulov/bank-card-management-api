@@ -41,7 +41,8 @@ final class BindingErrors {
       "bank.card.encryption-key=" + key(1),
       "bank.card.hash-key=" + key(2),
       "bank.token.signing-key=" + key(3),
-      "bank.token.ttl=30m"
+      "bank.token.ttl=30m",
+      "bank.password.bcrypt-cost=12"
     };
   }
 }

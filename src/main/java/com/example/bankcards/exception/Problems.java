@@ -1,6 +1,7 @@
 package com.example.bankcards.exception;
 
 import java.net.URI;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.MDC;
@@ -25,6 +26,17 @@ final class Problems {
    */
   static ResponseEntity<Object> response(
       ErrorCode code, int status, String path, HttpHeaders headers) {
+    return response(code, status, path, headers, List.of());
+  }
+
+  /** The document of {@code request.invalid}, which alone names the broken fields. */
+  static ResponseEntity<Object> invalid(String path, List<FieldProblem> errors) {
+    ErrorCode code = ErrorCode.REQUEST_INVALID;
+    return response(code, code.status().value(), path, HttpHeaders.EMPTY, errors);
+  }
+
+  private static ResponseEntity<Object> response(
+      ErrorCode code, int status, String path, HttpHeaders headers, List<FieldProblem> errors) {
     ProblemDetail problem =
         ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(status), code.detail());
     // Spring leaves the type out, which RFC 9457 reads as about:blank; the document states it.
@@ -34,6 +46,9 @@ final class Problems {
       problem.setInstance(instance);
     }
     problem.setProperty("code", code.code());
+    if (!errors.isEmpty()) {
+      problem.setProperty("errors", errors);
+    }
     String requestId = MDC.get(REQUEST_ID);
     if (requestId != null) {
       problem.setProperty("requestId", requestId);

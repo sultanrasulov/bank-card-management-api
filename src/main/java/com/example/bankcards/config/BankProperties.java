@@ -1,6 +1,8 @@
 package com.example.bankcards.config;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -17,12 +19,16 @@ import org.springframework.validation.annotation.Validated;
  * @param timeZone the bank's time zone, in which a date such as a card's expiry is read
  * @param card the settings of card numbers
  * @param token the settings of access tokens
+ * @param password the settings of password hashing
  */
 @ConfigurationProperties("bank")
 @Validated
 @DistinctKeys
 record BankProperties(
-    @NotNull ZoneId timeZone, @Valid @DefaultValue Card card, @Valid @DefaultValue Token token) {
+    @NotNull ZoneId timeZone,
+    @Valid @DefaultValue Card card,
+    @Valid @DefaultValue Token token,
+    @Valid @DefaultValue Passwords password) {
 
   /**
    * The keys that protect a card number. Created even when no property under {@code bank.card} is
@@ -44,4 +50,12 @@ record BankProperties(
   record Token(
       @NotNull @ValidKey Secret signingKey,
       @NotNull @DurationMin(seconds = 1) @DurationMax(minutes = 30) Duration ttl) {}
+
+  /**
+   * How passwords are hashed.
+   *
+   * @param bcryptCost the BCrypt cost factor: each step doubles the work of one hash, at login and
+   *     to whoever guesses a stolen hash
+   */
+  record Passwords(@Min(4) @Max(31) int bcryptCost) {}
 }

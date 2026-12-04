@@ -1,6 +1,7 @@
 package com.example.bankcards.exception;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import java.util.Objects;
 import java.util.Set;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ProblemDetail;
@@ -19,7 +21,10 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.web.firewall.RequestRejectedException;
+import org.springframework.validation.BeanPropertyBindingResult;
+import org.springframework.validation.ObjectError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.server.ContentTooLargeException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -39,6 +44,22 @@ class ApiExceptionHandlerTest {
 
     assertThat(problem(response, 500, "internal").getDetail()).doesNotContain("cause-text");
     assertThat(output.getOut()).contains("Answered 500 internal").contains("cause-text");
+  }
+
+  // A constraint on a whole record would leave the client an empty list of broken fields.
+  @Test
+  void aBrokenRuleThatNamesNoFieldIsADefect() throws Exception {
+    BeanPropertyBindingResult result = new BeanPropertyBindingResult(new Object(), "loginRequest");
+    result.addError(new ObjectError("loginRequest", "A rule of the whole record"));
+    MethodArgumentNotValidException exception =
+        new MethodArgumentNotValidException(
+            new MethodParameter(String.class.getMethod("valueOf", Object.class), 0), result);
+
+    assertThatIllegalStateException()
+        .isThrownBy(() ->
+            handler.handleException(
+                exception, new ServletWebRequest(request, new MockHttpServletResponse())))
+        .withMessageContaining("loginRequest");
   }
 
   @Test

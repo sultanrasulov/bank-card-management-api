@@ -66,14 +66,8 @@ class ErrorCatalogTest {
         .containsExactly("card.not_active answers 409, but its row in design section 4.4 says 400");
   }
 
-  // The status of each category. The error boundary maps no domain code yet; once it does, this
-  // test reads that mapping instead of its own.
   private static int statusOf(DomainCode.Category category) {
-    return switch (category) {
-      case INVALID -> 400;
-      case NOT_FOUND -> 404;
-      case CONFLICT -> 409;
-    };
+    return DomainCodes.status(category).value();
   }
 
   @Test

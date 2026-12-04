@@ -17,6 +17,7 @@ public enum DomainCode {
   INVALID_USER_STATUS_TRANSITION("user.invalid_status_transition", Category.CONFLICT),
   MONEY_INVALID("money.invalid", Category.INVALID),
   NON_POSITIVE_TRANSFER_AMOUNT("transfer.non_positive_amount", Category.INVALID),
+  PASSWORD_INVALID("password.invalid", Category.INVALID),
   USERNAME_INVALID("username.invalid", Category.INVALID);
 
   /** Whether the input is wrong, the object absent, or the action impossible in its state. */

@@ -2,6 +2,7 @@ package com.example.bankcards.repository;
 
 import com.example.bankcards.entity.User;
 import com.example.bankcards.entity.UserId;
+import com.example.bankcards.entity.Username;
 import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -15,4 +16,10 @@ public interface UserRepository extends JpaRepository<User, UserId> {
    */
   @Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
   Optional<User> findAsOwnerById(UserId id);
+
+  /**
+   * The user with the name, read at login in one statement. A query method declared here runs in no
+   * transaction of its own, unlike the methods Spring Data inherits.
+   */
+  Optional<User> findByUsername(Username username);
 }

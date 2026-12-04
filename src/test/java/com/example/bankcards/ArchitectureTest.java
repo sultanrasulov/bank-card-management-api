@@ -9,6 +9,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.codeUnits;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.constructors;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 import static com.tngtech.archunit.library.GeneralCodingRules.NO_CLASSES_SHOULD_ACCESS_STANDARD_STREAMS;
@@ -36,12 +37,15 @@ import com.tngtech.archunit.core.domain.JavaCodeUnit;
 import com.tngtech.archunit.core.domain.JavaConstructor;
 import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaFieldAccess;
+import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
 import jakarta.persistence.AttributeConverter;
+import jakarta.validation.Constraint;
+import jakarta.validation.ConstraintValidator;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -52,6 +56,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
@@ -79,6 +84,15 @@ class ArchitectureTest {
           .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
           .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_PACKAGE_INFOS)
           .importPackages(ROOT);
+
+  private static final DescribedPredicate<JavaClass> A_CONSTRAINT_OR_ITS_VALIDATOR =
+      describe(
+          "a @Valid... constraint or its ...Validator",
+          type ->
+              type.getSimpleName().startsWith("Valid")
+                  && ((type.isAnnotation() && type.isAnnotatedWith(Constraint.class))
+                      || (type.getSimpleName().endsWith("Validator")
+                          && type.isAssignableTo(ConstraintValidator.class))));
 
   private static final DescribedPredicate<JavaAccess<?>> READS_THE_SYSTEM_CLOCK_OR_ZONE =
       DescribedPredicate.describe(
@@ -168,6 +182,34 @@ class ArchitectureTest {
         .should(resideInAPackage(CONTROLLER).and(haveSimpleNameEndingWith("Controller")))
         .orShould(resideInAPackage(EXCEPTION).and(implement(ErrorController.class)))
         .because("the HTTP adapter is the controller package; only the error page lives apart")
+        .check(CLASSES);
+  }
+
+  @Test
+  void aControllerNamesNoDomainTypeInItsSignatures() {
+    methods()
+        .that()
+        .areDeclaredInClassesThat()
+        .resideInAPackage(CONTROLLER)
+        .and()
+        .arePublic()
+        .should(nameNoTypeOf(ENTITY))
+        .because("the API speaks in its own records, so a change of the domain never changes it")
+        .check(CLASSES);
+  }
+
+  @Test
+  void theApisRecordsAreNamedByTheirRole() {
+    classes()
+        .that()
+        .resideInAPackage(DTO)
+        .and()
+        .arePublic()
+        .should(haveSimpleNameEndingWith("Request"))
+        .orShould(haveSimpleNameEndingWith("Response"))
+        .orShould(haveSimpleNameEndingWith("Mapper"))
+        .orShould(be(A_CONSTRAINT_OR_ITS_VALIDATOR))
+        .because("a reader of the API's package tells a request from a response by its name")
         .check(CLASSES);
   }
 
@@ -546,5 +588,22 @@ class ArchitectureTest {
         || (owner.isEquivalentTo(System.class) && name.equals("currentTimeMillis"))
         || (owner.isEquivalentTo(ZoneId.class) && name.equals("systemDefault"))
         || (owner.isEquivalentTo(TimeZone.class) && name.equals("getDefault"));
+  }
+
+  // The return type and every parameter type, with their type arguments: List<Card> names Card.
+  private static ArchCondition<JavaMethod> nameNoTypeOf(String packageName) {
+    return new ArchCondition<>("name no type of " + packageName + " in its signature") {
+      @Override
+      public void check(JavaMethod method, ConditionEvents events) {
+        Stream.concat(Stream.of(method.getReturnType()), method.getParameterTypes().stream())
+            .flatMap(type -> type.getAllInvolvedRawTypes().stream())
+            .filter(type -> type.getPackageName().equals(packageName))
+            .distinct()
+            .forEach(type ->
+                events.add(
+                    SimpleConditionEvent.violated(
+                        method, method.getFullName() + " names " + type.getName())));
+      }
+    };
   }
 }

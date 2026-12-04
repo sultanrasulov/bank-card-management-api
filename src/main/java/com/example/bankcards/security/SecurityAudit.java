@@ -8,9 +8,10 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.spi.LoggingEventBuilder;
 
 /**
- * The security events of the filter chain, written to the one audit logger. The request id, the
- * client address and, once known, the caller's id come from the MDC, so an event never sets them
- * again: a name written twice would break the structured line.
+ * The security events of the filter chain and of login, written to the one audit logger. The
+ * request id, the client address and, once known, the caller's id come from the MDC, so an event
+ * never sets them again: a name written twice would break the structured line. Login runs before
+ * anyone is authenticated, so its events name the account themselves.
  */
 final class SecurityAudit {
 
@@ -39,5 +40,26 @@ final class SecurityAudit {
         .addKeyValue("url.path", path)
         .addKeyValue("user.roles", role.name())
         .log("Denied access to {}", path);
+  }
+
+  /** A user logged in. */
+  static void loginSucceeded(UserId user) {
+    audit
+        .atInfo()
+        .addKeyValue("event.action", "login.succeeded")
+        .addKeyValue(UserIdFilter.USER_ID, user.value().toString())
+        .log("Logged in");
+  }
+
+  /**
+   * A login failed. The account is named only when the username matched one: an unknown username
+   * may be a password typed into the wrong field, so it is never written.
+   */
+  static void loginFailed(@Nullable UserId user) {
+    LoggingEventBuilder event = audit.atInfo().addKeyValue("event.action", "login.failed");
+    if (user != null) {
+      event = event.addKeyValue(UserIdFilter.USER_ID, user.value().toString());
+    }
+    event.log("A login failed");
   }
 }

@@ -1,0 +1,33 @@
+package com.example.bankcards.controller;
+
+import com.example.bankcards.dto.LoginRequest;
+import com.example.bankcards.dto.TokenResponse;
+import com.example.bankcards.entity.Password;
+import com.example.bankcards.entity.Username;
+import com.example.bankcards.security.AccessToken;
+import com.example.bankcards.security.Login;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** Logging in: the one public operation of the API. */
+@RestController
+@RequestMapping("/api/v1/auth")
+public final class AuthController {
+
+  private final Login login;
+
+  public AuthController(Login login) {
+    this.login = login;
+  }
+
+  /** Issues an access token for a username and a password. */
+  @PostMapping("/login")
+  public TokenResponse logIn(@Valid @RequestBody LoginRequest request) {
+    AccessToken token =
+        login.logIn(new Username(request.username()), new Password(request.password()));
+    return TokenResponse.bearer(token.value(), token.expiresIn().toSeconds());
+  }
+}
