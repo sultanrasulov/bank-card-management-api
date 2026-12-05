@@ -2,6 +2,7 @@ package com.example.bankcards.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
 
 import com.example.bankcards.Builders;
 import com.example.bankcards.entity.DomainCode;
@@ -19,6 +20,7 @@ import java.io.UnsupportedEncodingException;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -165,6 +168,92 @@ class AdminUserControllerTest {
   }
 
   @Test
+  void aRoleIsSetAndTheUserAnswered() {
+    given(service.changeRole(admin.id(), anna.id(), Role.ADMIN)).willReturn(anna);
+
+    MvcTestResult result = change("PUT", "/role", "{\"role\":\"ADMIN\"}");
+
+    assertThat(result).hasStatusOk().hasContentType(MediaType.APPLICATION_JSON);
+    assertUser(body(result));
+  }
+
+  @Test
+  void aPasswordIsSetWithNoContent() {
+    MvcTestResult result = change("PUT", "/password", "{\"password\":\"" + PASSWORD + "\"}");
+
+    assertThat(result).hasStatus(204);
+    assertThat(content(result)).isEmpty();
+  }
+
+  // The service refuses only for these arguments, so the refusal shows the caller and the password
+  // reached it as the request gave them.
+  @Test
+  void theCallerAndThePasswordReachTheService() {
+    willThrow(new DomainException(DomainCode.SELF_MODIFICATION))
+        .given(service)
+        .resetPassword(admin.id(), admin.id(), new Password(PASSWORD));
+
+    MvcTestResult result =
+        mvc.put()
+            .uri(USERS + "/" + admin.id().value() + "/password")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"password\":\"" + PASSWORD + "\"}")
+            .exchange();
+
+    assertThat(result).hasStatus(409);
+    assertThat(body(result).get("code").asString()).isEqualTo("user.self_modification");
+    assertThat(content(result)).doesNotContain(PASSWORD);
+  }
+
+  @Test
+  void aUserIsSuspendedAndTheUserAnswered() {
+    given(service.suspend(admin.id(), anna.id())).willReturn(anna);
+
+    MvcTestResult result = change("POST", "/suspend", null);
+
+    assertThat(result).hasStatusOk().hasContentType(MediaType.APPLICATION_JSON);
+    assertUser(body(result));
+  }
+
+  @Test
+  void aUserIsReactivatedAndTheUserAnswered() {
+    given(service.reactivate(anna.id())).willReturn(anna);
+
+    MvcTestResult result = change("POST", "/reactivate", null);
+
+    assertThat(result).hasStatusOk().hasContentType(MediaType.APPLICATION_JSON);
+    assertUser(body(result));
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "/role | {} | role | field.required",
+        "/password | {} | password | field.required",
+        "/password | {\"password\":\"fourteen-chars\"} | password | password.invalid"
+      })
+  void aBrokenFieldOfAChangeIsNamed(String action, String request, String field, String code) {
+    MvcTestResult result = change("PUT", action, request);
+
+    assertThat(result).hasStatus(400);
+    JsonNode errors = body(result).get("errors");
+    assertThat(errors.size()).isOne();
+    assertThat(errors.get(0).get("field").asString()).isEqualTo(field);
+    assertThat(errors.get(0).get("code").asString()).isEqualTo(code);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"SUPERUSER", "admin", "1"})
+  void aRoleToSetThatIsNoNameOfARoleIsMalformed(String role) {
+    MvcTestResult result = change("PUT", "/role", "{\"role\":\"" + role + "\"}");
+
+    assertThat(result).hasStatus(400);
+    assertThat(body(result).get("code").asString()).isEqualTo("request.malformed");
+  }
+
+  @Test
   void theListIsTheFirstPageOfTwentyByNameThenIdentifier() {
     PageRequest asked =
         PageRequest.of(0, 20, Sort.by(Sort.Order.asc("username"), Sort.Order.asc("id")));
@@ -241,6 +330,17 @@ class AdminUserControllerTest {
         .uri(USERS + query)
         .header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN)
         .exchange();
+  }
+
+  private MvcTestResult change(String method, String action, @Nullable String body) {
+    MockMvcTester.MockMvcRequestBuilder request =
+        mvc.method(HttpMethod.valueOf(method))
+            .uri(USERS + "/" + anna.id().value() + action)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
+    if (body != null) {
+      request = request.contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+    return request.exchange();
   }
 
   private void assertUser(JsonNode user) {

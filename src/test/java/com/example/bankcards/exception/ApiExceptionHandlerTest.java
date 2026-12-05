@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import com.example.bankcards.entity.DomainCode;
 import com.example.bankcards.entity.DomainException;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
@@ -15,13 +16,17 @@ import org.postgresql.util.ServerErrorMessage;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.MethodParameter;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
@@ -76,6 +81,27 @@ class ApiExceptionHandlerTest {
 
     problem(response, 500, "internal");
     assertThat(output.getOut()).contains("Answered 500 internal");
+  }
+
+  // A stale version, a lock not granted in time and a deadlock arrive as different subclasses; each
+  // answers alike, since the request may be retried.
+  @Test
+  void aConcurrentChangeAnswersThatTheRequestMayBeRetried() {
+    List<ConcurrencyFailureException> races =
+        List.of(
+            new ObjectOptimisticLockingFailureException(Object.class, "an-identifier"),
+            new PessimisticLockingFailureException("a deadlock"),
+            new CannotAcquireLockException("a lock timeout"));
+
+    for (ConcurrencyFailureException race : races) {
+      assertThat(
+              problem(
+                      handler.handleConcurrentModification(race, request),
+                      409,
+                      "request.concurrent_modification")
+                  .getDetail())
+          .isEqualTo("Another request changed the same resource first; the request may be retried");
+    }
   }
 
   @Test

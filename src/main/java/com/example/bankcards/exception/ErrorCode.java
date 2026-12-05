@@ -28,6 +28,10 @@ public enum ErrorCode {
       "request.unsupported_media_type",
       HttpStatus.UNSUPPORTED_MEDIA_TYPE,
       "The request body must be JSON"),
+  REQUEST_CONCURRENT_MODIFICATION(
+      "request.concurrent_modification",
+      HttpStatus.CONFLICT,
+      "Another request changed the same resource first; the request may be retried"),
   REQUEST_TOO_LARGE(
       "request.too_large", HttpStatus.CONTENT_TOO_LARGE, "The request body is too large"),
   AUTH_INVALID_CREDENTIALS(

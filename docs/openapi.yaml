@@ -172,6 +172,169 @@ paths:
       summary: Read a user
       tags:
       - admin
+  /api/v1/admin/users/{userId}/password:
+    put:
+      description: "Sets another user's password, which ends every token issued to\
+        \ them before. An admin changes their own password at /api/v1/me/password.\
+        \ Requirements: R7."
+      operationId: setPassword
+      parameters:
+      - in: path
+        name: userId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetPasswordRequest"
+        required: true
+      responses:
+        "204":
+          description: The password is set
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/ContentTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      summary: Set a user's password
+      tags:
+      - admin
+  /api/v1/admin/users/{userId}/reactivate:
+    post:
+      description: "Makes a suspended user active again. Requirements: R7."
+      operationId: reactivateUser
+      parameters:
+      - in: path
+        name: userId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+          description: OK
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      summary: Reactivate a user
+      tags:
+      - admin
+  /api/v1/admin/users/{userId}/role:
+    put:
+      description: "Sets the role. The role the user has is set again without any\
+        \ check; otherwise an admin does not demote themselves or the last active\
+        \ admin, and a user who holds an open card does not become an admin. Requirements:\
+        \ R7."
+      operationId: setRole
+      parameters:
+      - in: path
+        name: userId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetRoleRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+          description: OK
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/ContentTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      summary: Set a user's role
+      tags:
+      - admin
+  /api/v1/admin/users/{userId}/suspend:
+    post:
+      description: "Suspends an active user, whose tokens stop working at once; their\
+        \ cards stay as they are. An admin does not suspend themselves or the last\
+        \ active admin. Requirements: R7."
+      operationId: suspendUser
+      parameters:
+      - in: path
+        name: userId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+          description: OK
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      summary: Suspend a user
+      tags:
+      - admin
   /api/v1/auth/login:
     post:
       description: "Issues an access token for a username and a password. A wrong\
@@ -367,6 +530,7 @@ components:
           - card.not_active
           - card.not_blocked
           - internal
+          - request.concurrent_modification
           - request.invalid
           - request.malformed
           - request.method_not_allowed
@@ -378,8 +542,11 @@ components:
           - user.cardholder_not_active
           - user.cardholder_not_customer
           - user.duplicate_username
+          - user.holds_cards
           - user.invalid_status_transition
+          - user.last_active_admin
           - user.not_found
+          - user.self_modification
         detail:
           type: string
           description: For people; it may change
@@ -447,6 +614,25 @@ components:
       - password
       - role
       - username
+    SetPasswordRequest:
+      type: object
+      properties:
+        password:
+          type: string
+          example: correct-horse-battery-staple
+      required:
+      - password
+    SetRoleRequest:
+      type: object
+      properties:
+        role:
+          type: string
+          enum:
+          - ADMIN
+          - USER
+          example: ADMIN
+      required:
+      - role
     TokenResponse:
       type: object
       properties:

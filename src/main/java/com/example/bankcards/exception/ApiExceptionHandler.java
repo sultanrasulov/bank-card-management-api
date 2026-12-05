@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.core.MethodParameter;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
@@ -68,6 +69,14 @@ final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
       DataIntegrityViolationException exception, HttpServletRequest request) {
     DomainCode code = ConstraintTranslator.translate(exception);
     return code == null ? handleUnexpected(exception, request) : answer(code, exception, request);
+  }
+
+  // A stale version, a lock not granted in time or a deadlock: another request changed the same
+  // rows first. Hibernate picks among the subclasses by the transaction's state, so the parent.
+  @ExceptionHandler(ConcurrencyFailureException.class)
+  ResponseEntity<Object> handleConcurrentModification(
+      ConcurrencyFailureException exception, HttpServletRequest request) {
+    return answer(ErrorCode.REQUEST_CONCURRENT_MODIFICATION, exception, request, HttpHeaders.EMPTY);
   }
 
   // Login alone raises it: the chain refuses with exceptions of its own.

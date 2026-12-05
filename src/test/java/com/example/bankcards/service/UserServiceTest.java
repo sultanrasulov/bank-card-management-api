@@ -16,6 +16,7 @@ import com.example.bankcards.entity.User;
 import com.example.bankcards.entity.UserId;
 import com.example.bankcards.entity.UserStatus;
 import com.example.bankcards.entity.Username;
+import com.example.bankcards.repository.CardRepository;
 import com.example.bankcards.repository.UserRepository;
 import com.example.bankcards.security.PasswordEncoders;
 import com.example.bankcards.util.UuidV7Generator;
@@ -51,11 +52,13 @@ class UserServiceTest {
   private static final Password PASSWORD = new Password("the-password-of-a-new-user");
 
   private final UserRepository users = mock(UserRepository.class);
+  private final CardRepository cards = mock(CardRepository.class);
   private final PasswordEncoder encoder = PasswordEncoders.bcrypt(4);
   private final List<User> saved = new ArrayList<>();
   private final UserService service =
       new UserService(
           users,
+          cards,
           encoder,
           new UuidV7Generator(new SecureRandom()),
           Clock.fixed(NOW, ZoneOffset.UTC));
@@ -157,6 +160,194 @@ class UserServiceTest {
   }
 
   @Test
+  void aCustomerIsPromoted() {
+    User anna = toChange(Builders.aUser().build());
+
+    User changed = service.changeRole(callerId(), anna.id(), Role.ADMIN);
+
+    assertThat(changed).isSameAs(anna);
+    assertThat(anna.role()).isEqualTo(Role.ADMIN);
+  }
+
+  @Test
+  void anActiveAdminIsDemotedWhileAnotherActiveAdminRemains() {
+    User caller = Builders.aUser().role(Role.ADMIN).build();
+    User bob = toChange(Builders.aUser().role(Role.ADMIN).build());
+    given(users.lockActiveAdmins()).willReturn(List.of(caller, bob));
+
+    service.changeRole(caller.id(), bob.id(), Role.USER);
+
+    assertThat(bob.role()).isEqualTo(Role.USER);
+  }
+
+  // Setting a value the user has is a PUT that changes nothing: no rule applies, not even the rule
+  // against changing oneself, and no lock is taken, which would otherwise find no other admin here.
+  @Test
+  void theRoleAUserHasIsSetWithoutAnyCheck() {
+    User caller = toChange(Builders.aUser().role(Role.ADMIN).build());
+
+    User unchanged = service.changeRole(caller.id(), caller.id(), Role.ADMIN);
+
+    assertThat(unchanged.role()).isEqualTo(Role.ADMIN);
+    assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
+  }
+
+  // The rule against changing oneself comes before the lock, which would find no other admin here.
+  @Test
+  void anAdminDoesNotDemoteThemselves() {
+    User caller = toChange(Builders.aUser().role(Role.ADMIN).build());
+
+    assertRefused(
+        () -> service.changeRole(caller.id(), caller.id(), Role.USER),
+        DomainCode.SELF_MODIFICATION);
+    assertThat(caller.role()).isEqualTo(Role.ADMIN);
+  }
+
+  // The locked rows decide: the target loaded before the lock may already be out of date.
+  @Test
+  void theLastActiveAdminIsNotDemoted() {
+    User bob = toChange(Builders.aUser().role(Role.ADMIN).build());
+    given(users.lockActiveAdmins()).willReturn(List.of(bob));
+
+    assertRefused(
+        () -> service.changeRole(callerId(), bob.id(), Role.USER), DomainCode.LAST_ACTIVE_ADMIN);
+    assertThat(bob.role()).isEqualTo(Role.ADMIN);
+  }
+
+  // A suspended admin takes nothing away from the active admins, so no lock is asked.
+  @Test
+  void aSuspendedAdminIsDemotedWithoutTheLastAdminCheck() {
+    User bob = Builders.aUser().role(Role.ADMIN).build();
+    bob.suspend();
+    toChange(bob);
+
+    service.changeRole(callerId(), bob.id(), Role.USER);
+
+    assertThat(bob.role()).isEqualTo(Role.USER);
+  }
+
+  @Test
+  void aCustomerWhoHoldsAnOpenCardIsNotPromoted() {
+    User anna = toChange(Builders.aUser().build());
+    given(cards.existsByCardholderIdAndClosedAtIsNull(anna.id())).willReturn(true);
+
+    assertRefused(
+        () -> service.changeRole(callerId(), anna.id(), Role.ADMIN), DomainCode.USER_HOLDS_CARDS);
+    assertThat(anna.role()).isEqualTo(Role.USER);
+  }
+
+  @Test
+  void anUnknownUserIsNotChanged() {
+    UserId unknown = new UserId(UUID.randomUUID());
+
+    assertRefused(
+        () -> service.changeRole(callerId(), unknown, Role.ADMIN), DomainCode.USER_NOT_FOUND);
+    assertRefused(
+        () -> service.resetPassword(callerId(), unknown, PASSWORD), DomainCode.USER_NOT_FOUND);
+    assertRefused(() -> service.suspend(callerId(), unknown), DomainCode.USER_NOT_FOUND);
+    assertRefused(() -> service.reactivate(unknown), DomainCode.USER_NOT_FOUND);
+  }
+
+  @Test
+  void aPasswordIsResetAtNow() {
+    User anna = toChange(Builders.aUser().build());
+    Password reset = new Password("the-password-an-admin-sets");
+
+    service.resetPassword(callerId(), anna.id(), reset);
+
+    assertThat(encoder.matches(reset.value(), anna.passwordHash().value())).isTrue();
+    assertThat(anna.passwordChangedAt().value()).isEqualTo(NOW);
+  }
+
+  @Test
+  void anAdminDoesNotResetTheirOwnPassword() {
+    User caller = toChange(Builders.aUser().role(Role.ADMIN).build());
+    String hash = caller.passwordHash().value();
+
+    assertRefused(
+        () -> service.resetPassword(caller.id(), caller.id(), PASSWORD),
+        DomainCode.SELF_MODIFICATION);
+    assertThat(caller.passwordHash().value()).isEqualTo(hash);
+  }
+
+  @Test
+  void aCustomerIsSuspendedAndReactivated() {
+    User anna = toChange(Builders.aUser().build());
+
+    assertThat(service.suspend(callerId(), anna.id()).status()).isEqualTo(UserStatus.SUSPENDED);
+    assertThat(service.reactivate(anna.id()).status()).isEqualTo(UserStatus.ACTIVE);
+  }
+
+  @Test
+  void anActiveAdminIsSuspendedWhileAnotherActiveAdminRemains() {
+    User caller = Builders.aUser().role(Role.ADMIN).build();
+    User bob = toChange(Builders.aUser().role(Role.ADMIN).build());
+    given(users.lockActiveAdmins()).willReturn(List.of(bob, caller));
+
+    service.suspend(caller.id(), bob.id());
+
+    assertThat(bob.status()).isEqualTo(UserStatus.SUSPENDED);
+  }
+
+  @Test
+  void anAdminDoesNotSuspendThemselves() {
+    User caller = toChange(Builders.aUser().role(Role.ADMIN).build());
+
+    assertRefused(() -> service.suspend(caller.id(), caller.id()), DomainCode.SELF_MODIFICATION);
+    assertThat(caller.status()).isEqualTo(UserStatus.ACTIVE);
+  }
+
+  @Test
+  void theLastActiveAdminIsNotSuspended() {
+    User bob = toChange(Builders.aUser().role(Role.ADMIN).build());
+    given(users.lockActiveAdmins()).willReturn(List.of(bob));
+
+    assertRefused(() -> service.suspend(callerId(), bob.id()), DomainCode.LAST_ACTIVE_ADMIN);
+    assertThat(bob.status()).isEqualTo(UserStatus.ACTIVE);
+  }
+
+  // A suspended admin is no active admin to keep, so the user's own transition answers.
+  @Test
+  void aSuspendedAdminIsNotSuspendedAgain() {
+    User bob = Builders.aUser().role(Role.ADMIN).build();
+    bob.suspend();
+    toChange(bob);
+
+    assertRefused(
+        () -> service.suspend(callerId(), bob.id()), DomainCode.INVALID_USER_STATUS_TRANSITION);
+  }
+
+  @Test
+  void anActiveUserIsNotReactivated() {
+    User anna = toChange(Builders.aUser().build());
+
+    assertRefused(() -> service.reactivate(anna.id()), DomainCode.INVALID_USER_STATUS_TRANSITION);
+  }
+
+  @Test
+  void everyChangeIsAuditedOnlyAfterTheCommit(CapturedOutput output) {
+    User anna = toChange(Builders.aUser().build());
+    given(users.lockActiveAdmins()).willReturn(List.of(Builders.aUser().role(Role.ADMIN).build()));
+
+    service.changeRole(callerId(), anna.id(), Role.ADMIN);
+    service.changeRole(callerId(), anna.id(), Role.USER);
+    service.resetPassword(callerId(), anna.id(), PASSWORD);
+    service.suspend(callerId(), anna.id());
+    service.reactivate(anna.id());
+
+    assertThat(output.getOut()).doesNotContain("a user");
+    TransactionSynchronizationManager.getSynchronizations()
+        .forEach(TransactionSynchronization::afterCommit);
+    assertThat(output.getOut())
+        .containsSubsequence(
+            "Changed a user's role",
+            "Changed a user's role",
+            "Reset a user's password",
+            "Suspended a user",
+            "Reactivated a user");
+  }
+
+  @Test
   void theFirstAdminIsRegisteredWhenNoUserHasTheName() {
     service.registerFirstAdmin(new Username("admin"), PASSWORD);
 
@@ -177,5 +368,22 @@ class UserServiceTest {
     service.registerFirstAdmin(new Username("admin"), PASSWORD);
 
     assertThat(saved).isEmpty();
+  }
+
+  private User toChange(User user) {
+    given(users.findToChangeById(user.id())).willReturn(Optional.of(user));
+    return user;
+  }
+
+  // Another admin, who is never the user changed.
+  private static UserId callerId() {
+    return new UserId(UUID.randomUUID());
+  }
+
+  private static void assertRefused(Runnable change, DomainCode code) {
+    assertThatExceptionOfType(DomainException.class)
+        .isThrownBy(change::run)
+        .extracting(DomainException::code)
+        .isEqualTo(code);
   }
 }

@@ -548,7 +548,7 @@ Commit: `feat(user): change a user's role, password and status`
 **Goal:** `PUT …/role`, `PUT …/password`, `POST …/suspend` and `POST …/reactivate` under the rules of §2.3 (R7).
 
 **Scope:**
-- **The use cases,** each with the caller's id.
+- **The use cases,** each with the caller's id where a rule reads it: a role, a reset and a suspension.
 - **The order of the checks:**
   1. load the target; an absent one is `user.not_found`;
   2. a role equal to the current one returns the user unchanged and checks nothing further;

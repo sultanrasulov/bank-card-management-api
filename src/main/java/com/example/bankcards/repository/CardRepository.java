@@ -15,6 +15,9 @@ public interface CardRepository
 
   List<Card> findByCardholderId(UserId cardholderId);
 
+  /** Whether the user holds a card that is not closed. */
+  boolean existsByCardholderIdAndClosedAtIsNull(UserId cardholderId);
+
   /**
    * Whether a card number is taken, asked by its keyed hash. The hash answers this one question and
    * is no part of the card, so its table has no entity.

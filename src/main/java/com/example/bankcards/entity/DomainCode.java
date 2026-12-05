@@ -16,10 +16,13 @@ public enum DomainCode {
   IDENTIFIER_INVALID("identifier.invalid", Category.INVALID),
   INSUFFICIENT_FUNDS("card.insufficient_funds", Category.CONFLICT),
   INVALID_USER_STATUS_TRANSITION("user.invalid_status_transition", Category.CONFLICT),
+  LAST_ACTIVE_ADMIN("user.last_active_admin", Category.CONFLICT),
   MONEY_INVALID("money.invalid", Category.INVALID),
   NON_POSITIVE_TRANSFER_AMOUNT("transfer.non_positive_amount", Category.INVALID),
   PASSWORD_INVALID("password.invalid", Category.INVALID),
+  SELF_MODIFICATION("user.self_modification", Category.CONFLICT),
   USERNAME_INVALID("username.invalid", Category.INVALID),
+  USER_HOLDS_CARDS("user.holds_cards", Category.CONFLICT),
   USER_NOT_FOUND("user.not_found", Category.NOT_FOUND);
 
   /** Whether the input is wrong, the object absent, or the action impossible in its state. */

@@ -33,11 +33,15 @@ final class DomainCodes {
       case IDENTIFIER_INVALID -> "must be a UUID other than the nil UUID";
       case INSUFFICIENT_FUNDS -> "The card does not have enough money for this transfer";
       case INVALID_USER_STATUS_TRANSITION -> "The user's status does not allow this change";
+      case LAST_ACTIVE_ADMIN -> "The bank would be left without an active admin";
       case MONEY_INVALID -> "must be a decimal with at most two fraction digits";
       case NON_POSITIVE_TRANSFER_AMOUNT -> "The amount of a transfer must be positive";
       case PASSWORD_INVALID -> "must have at least 15 characters and at most 72 bytes in UTF-8";
+      case SELF_MODIFICATION ->
+          "An admin does not suspend or demote themselves, nor set their own password here";
       case USERNAME_INVALID ->
           "must have 3 to 50 characters, each a letter, a digit, a dot, an underscore or a hyphen";
+      case USER_HOLDS_CARDS -> "The user holds an open card, so they cannot become an admin";
       case USER_NOT_FOUND -> "The user does not exist";
     };
   }
