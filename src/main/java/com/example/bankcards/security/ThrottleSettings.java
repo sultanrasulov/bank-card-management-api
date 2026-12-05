@@ -6,7 +6,8 @@ import java.util.Objects;
 /**
  * How many attempts the throttle allows, and how much it remembers.
  *
- * @param pairLimit the attempts of one username from one address within the window
+ * @param pairLimit the attempts of one username at login, or of one user changing their own
+ *     password, from one address within the window
  * @param addressLimit the attempts of one address, across usernames, within the window
  * @param window how long an attempt counts
  * @param maxEntries the keys the throttle remembers at most

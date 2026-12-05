@@ -43,6 +43,7 @@ final class DomainCodes {
           "must have 3 to 50 characters, each a letter, a digit, a dot, an underscore or a hyphen";
       case USER_HOLDS_CARDS -> "The user holds an open card, so they cannot become an admin";
       case USER_NOT_FOUND -> "The user does not exist";
+      case WRONG_CURRENT_PASSWORD -> "The current password is wrong";
     };
   }
 }

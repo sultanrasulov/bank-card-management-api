@@ -63,6 +63,14 @@ final class SecurityAudit {
     event.log("A login failed");
   }
 
+  // The caller and the address are in the MDC, since the caller's token was checked.
+  static void passwordChangeThrottled() {
+    audit
+        .atInfo()
+        .addKeyValue("event.action", "password.change_throttled")
+        .log("A password change was throttled");
+  }
+
   // Before any user is read, so the event names only the address, which the MDC holds.
   static void loginThrottled(String reason) {
     audit

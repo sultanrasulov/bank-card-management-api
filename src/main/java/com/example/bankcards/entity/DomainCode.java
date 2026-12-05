@@ -23,7 +23,8 @@ public enum DomainCode {
   SELF_MODIFICATION("user.self_modification", Category.CONFLICT),
   USERNAME_INVALID("username.invalid", Category.INVALID),
   USER_HOLDS_CARDS("user.holds_cards", Category.CONFLICT),
-  USER_NOT_FOUND("user.not_found", Category.NOT_FOUND);
+  USER_NOT_FOUND("user.not_found", Category.NOT_FOUND),
+  WRONG_CURRENT_PASSWORD("auth.wrong_current_password", Category.INVALID);
 
   /** Whether the input is wrong, the object absent, or the action impossible in its state. */
   public enum Category {

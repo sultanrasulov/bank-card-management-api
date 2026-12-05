@@ -6,19 +6,24 @@ import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import com.example.bankcards.MutableClock;
+import com.example.bankcards.entity.UserId;
 import com.example.bankcards.entity.Username;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 /**
  * Login attempts are counted per username and address, and per address, in a window that slides on
@@ -26,11 +31,13 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 @Tag("R4")
 @Tag("R15")
+@ExtendWith(OutputCaptureExtension.class)
 class AttemptThrottleTest {
 
   private static final String ADDRESS = "192.0.2.1";
   private static final Duration WINDOW = Duration.ofMinutes(15);
   private static final Username ANNA = new Username("anna");
+  private static final UserId ANNAS_ID = new UserId(UUID.randomUUID());
 
   private final MutableClock clock = new MutableClock();
   private final AttemptThrottle throttle = throttle(5, 50, 10_000);
@@ -232,6 +239,59 @@ class AttemptThrottleTest {
     small.release(faulted);
 
     assertThatNoException().isThrownBy(() -> small.reserveLogin(new Username("boris"), ADDRESS));
+  }
+
+  // Every attempt stays counted, a success included, since a success ends the token that made it.
+  @Test
+  void theSixthPasswordChangeOfAUserFromAnAddressIsRefused() {
+    changePassword(5, ANNAS_ID, ADDRESS);
+
+    TooManyAttemptsException refused = passwordRefusal(ANNAS_ID, ADDRESS);
+
+    assertThat(refused.getStatusCode().value()).isEqualTo(429);
+    assertThat(refused.getHeaders().getFirst("Retry-After")).isEqualTo("900");
+    assertThatNoException().isThrownBy(() -> throttle.reservePasswordChange(ANNAS_ID, "192.0.2.2"));
+    assertThatNoException()
+        .isThrownBy(() -> throttle.reservePasswordChange(new UserId(UUID.randomUUID()), ADDRESS));
+  }
+
+  @Test
+  void twoAddressesOfOneSlash64ShareAPasswordChangeBudget() {
+    changePassword(5, ANNAS_ID, "2001:db8:1:2::1");
+
+    assertThat(passwordRefusal(ANNAS_ID, "2001:db8:1:2:ffff::9")).isNotNull();
+  }
+
+  // A thief who guesses logins from an address leaves the owner's password change alone, and back.
+  @Test
+  void loginsAndPasswordChangesCountApart() {
+    changePassword(5, ANNAS_ID, ADDRESS);
+    assertThatNoException().isThrownBy(() -> reserve(5, ANNA, ADDRESS));
+    assertThat(passwordRefusal(ANNAS_ID, ADDRESS)).isNotNull();
+  }
+
+  @Test
+  void aRefusedPasswordChangeIsAudited(CapturedOutput output) {
+    changePassword(5, ANNAS_ID, ADDRESS);
+    assertThat(output.getOut()).doesNotContain("A password change was throttled");
+
+    passwordRefusal(ANNAS_ID, ADDRESS);
+
+    assertThat(output.getOut()).contains("A password change was throttled");
+  }
+
+  private void changePassword(int attempts, UserId user, String address) {
+    for (int i = 0; i < attempts; i++) {
+      throttle.reservePasswordChange(user, address);
+    }
+  }
+
+  private TooManyAttemptsException passwordRefusal(UserId user, String address) {
+    TooManyAttemptsException refused =
+        catchThrowableOfType(
+            TooManyAttemptsException.class, () -> throttle.reservePasswordChange(user, address));
+    assertThat(refused).as("a refusal").isNotNull();
+    return refused;
   }
 
   private AttemptThrottle throttle(int pairLimit, int addressLimit, int maxEntries) {

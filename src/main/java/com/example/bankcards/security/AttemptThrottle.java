@@ -1,5 +1,6 @@
 package com.example.bankcards.security;
 
+import com.example.bankcards.entity.UserId;
 import com.example.bankcards.entity.Username;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -64,6 +65,23 @@ public final class AttemptThrottle {
     }
   }
 
+  /**
+   * Reserves an attempt of a user to change their own password from a client address. It is never
+   * given back: a success ends the token that made it, and a thief holding a token cannot use up
+   * the owner's attempts from another address.
+   *
+   * @throws TooManyAttemptsException when the user has used their attempts from this address
+   */
+  public void reservePasswordChange(UserId user, String address) {
+    String pair = "password:" + user.value() + " " + clientKey(address);
+    try {
+      reservePair(pair);
+    } catch (TooManyAttemptsException refused) {
+      SecurityAudit.passwordChangeThrottled();
+      throw refused;
+    }
+  }
+
   /** A login that succeeded: its pair starts again, and its address counts only failures. */
   public void succeeded(LoginAttempt attempt) {
     lock.lock();
@@ -102,6 +120,16 @@ public final class AttemptThrottle {
     lock.lock();
     try {
       return attempts.size();
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  // The event of a refusal is written by the caller, after the lock is released.
+  private void reservePair(String pair) {
+    lock.lock();
+    try {
+      reserve(pair, settings.pairLimit(), clock.instant(), "pair");
     } finally {
       lock.unlock();
     }

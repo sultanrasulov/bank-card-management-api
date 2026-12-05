@@ -348,6 +348,40 @@ class UserServiceTest {
   }
 
   @Test
+  @Tag("R16")
+  void theOwnPasswordChangesWhenTheCurrentOneIsRight(CapturedOutput output) {
+    Password current = new Password("the-current-password-of-anna");
+    Password next = new Password("the-next-password-of-anna");
+    User anna = Builders.aUser().password(current, encoder).build();
+    given(users.findById(anna.id())).willReturn(Optional.of(anna));
+
+    service.changeOwnPassword(anna.id(), current, next);
+
+    assertThat(encoder.matches(next.value(), anna.passwordHash().value())).isTrue();
+    assertThat(anna.passwordChangedAt().value()).isEqualTo(NOW);
+    assertThat(output.getOut()).doesNotContain("Changed their own password");
+    TransactionSynchronizationManager.getSynchronizations()
+        .forEach(TransactionSynchronization::afterCommit);
+    assertThat(output.getOut()).contains("Changed their own password");
+  }
+
+  @Test
+  void aWrongCurrentPasswordChangesNothing() {
+    User anna = Builders.aUser().password(PASSWORD, encoder).build();
+    String hash = anna.passwordHash().value();
+    given(users.findById(anna.id())).willReturn(Optional.of(anna));
+
+    assertRefused(
+        () ->
+            service.changeOwnPassword(
+                anna.id(), new Password("not-the-password-of-anna"), new Password("x".repeat(15))),
+        DomainCode.WRONG_CURRENT_PASSWORD);
+    assertThat(anna.passwordHash().value()).isEqualTo(hash);
+    assertThat(anna.passwordChangedAt().value()).isEqualTo(Builders.NOW);
+    assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
+  }
+
+  @Test
   void theFirstAdminIsRegisteredWhenNoUserHasTheName() {
     service.registerFirstAdmin(new Username("admin"), PASSWORD);
 

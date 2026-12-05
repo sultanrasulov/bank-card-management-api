@@ -371,6 +371,40 @@ paths:
       summary: Log in
       tags:
       - auth
+  /api/v1/me/password:
+    put:
+      description: "Changes the caller's own password, given the current one. Every\
+        \ token issued before stops working, the caller's included, so the caller\
+        \ logs in again. Every attempt counts toward the limit from one address, a\
+        \ success included. Requirements: R4."
+      operationId: changeOwnPassword
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+        required: true
+      responses:
+        "204":
+          description: The password is changed
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/ContentTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      summary: Change one's own password
+      tags:
+      - me
 components:
   headers:
     Retry-After:
@@ -467,6 +501,18 @@ components:
         X-Request-Id:
           $ref: "#/components/headers/X-Request-Id"
   schemas:
+    ChangePasswordRequest:
+      type: object
+      properties:
+        currentPassword:
+          type: string
+          example: correct-horse-battery-staple
+        newPassword:
+          type: string
+          example: staple-battery-horse-correct
+      required:
+      - currentPassword
+      - newPassword
     LoginRequest:
       type: object
       properties:
@@ -523,6 +569,7 @@ components:
           - auth.invalid_credentials
           - auth.too_many_attempts
           - auth.unauthenticated
+          - auth.wrong_current_password
           - card.balance_limit_exceeded
           - card.expiry_date_in_past
           - card.has_balance

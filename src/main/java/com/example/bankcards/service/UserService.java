@@ -162,6 +162,22 @@ public class UserService {
     return user;
   }
 
+  /**
+   * Changes the caller's own password, given the current one, which ends every token issued before,
+   * the caller's included.
+   */
+  @Transactional
+  public void changeOwnPassword(UserId caller, Password current, Password next) {
+    Instant now = clock.instant();
+    User user =
+        users.findById(caller).orElseThrow(() -> new DomainException(DomainCode.USER_NOT_FOUND));
+    if (!encoder.matches(current.value(), user.passwordHash().value())) {
+      throw new DomainException(DomainCode.WRONG_CURRENT_PASSWORD);
+    }
+    user.changePassword(new PasswordHash(encoder.encode(next.value())), now);
+    afterCommit(() -> event("password.changed", caller).log("Changed their own password"));
+  }
+
   private User toChange(UserId target) {
     return users
         .findToChangeById(target)
