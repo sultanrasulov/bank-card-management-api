@@ -164,9 +164,15 @@ class SchemaIT {
         + " from second";
   }
 
+  // The service starts with its first admin, so the user is found by its own id.
   @Test
   void aValidRowOfEachTableIsAccepted() {
-    for (String table : List.of("users", "cards", "card_number_hashes")) {
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from users where id = ?::uuid", Integer.class, USER_ID))
+        .as("users")
+        .isOne();
+    for (String table : List.of("cards", "card_number_hashes")) {
       assertThat(jdbc.queryForObject("select count(*) from " + table, Integer.class))
           .as(table)
           .isOne();

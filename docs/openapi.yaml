@@ -16,6 +16,82 @@ tags:
 - description: "Users, cards and block requests, managed by a bank employee"
   name: admin
 paths:
+  /api/v1/admin/users:
+    post:
+      description: "Registers an active user with a role and a first password, which\
+        \ the admin knows until the user changes it. Requirements: R7."
+      operationId: registerUser
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterUserRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+          description: The registered user
+          headers:
+            Location:
+              description: The path of the registered user
+              schema:
+                type: string
+                format: uri-reference
+              style: simple
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/ContentTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      summary: Register a user
+      tags:
+      - admin
+  /api/v1/admin/users/{userId}:
+    get:
+      description: "One user, by identifier. Requirements: R7."
+      operationId: readUser
+      parameters:
+      - in: path
+        name: userId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+          description: OK
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      summary: Read a user
+      tags:
+      - admin
   /api/v1/auth/login:
     post:
       description: "Issues an access token for a username and a password. A wrong\
@@ -189,7 +265,9 @@ components:
           - transfer.non_positive_amount
           - user.cardholder_not_active
           - user.cardholder_not_customer
+          - user.duplicate_username
           - user.invalid_status_transition
+          - user.not_found
         detail:
           type: string
           description: For people; it may change
@@ -237,6 +315,25 @@ components:
       - status
       - title
       - type
+    RegisterUserRequest:
+      type: object
+      properties:
+        password:
+          type: string
+          example: correct-horse-battery-staple
+        role:
+          type: string
+          enum:
+          - ADMIN
+          - USER
+          example: USER
+        username:
+          type: string
+          example: anna
+      required:
+      - password
+      - role
+      - username
     TokenResponse:
       type: object
       properties:
@@ -254,6 +351,34 @@ components:
       - accessToken
       - expiresIn
       - tokenType
+    UserResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        registeredAt:
+          type: string
+          format: date-time
+        role:
+          type: string
+          enum:
+          - ADMIN
+          - USER
+        status:
+          type: string
+          x-extensible-enum:
+          - ACTIVE
+          - SUSPENDED
+        username:
+          type: string
+          example: anna
+      required:
+      - id
+      - registeredAt
+      - role
+      - status
+      - username
   securitySchemes:
     bearerAuth:
       bearerFormat: JWT

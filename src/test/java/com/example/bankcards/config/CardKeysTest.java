@@ -38,7 +38,8 @@ class CardKeysTest {
           .withUserConfiguration(SettingsConfiguration.class, CardConfiguration.class)
           .withPropertyValues(
               "bank.time-zone=Europe/Moscow", "bank.token.signing-key=" + BindingErrors.key(3))
-          .withPropertyValues(BindingErrors.defaults());
+          .withPropertyValues(BindingErrors.defaults())
+          .withPropertyValues(BindingErrors.admin());
 
   @Test
   void theCipherAndTheHashAreBuiltFromTheirKeys() {

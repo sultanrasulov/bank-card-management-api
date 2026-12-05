@@ -22,4 +22,7 @@ public interface UserRepository extends JpaRepository<User, UserId> {
    * transaction of its own, unlike the methods Spring Data inherits.
    */
   Optional<User> findByUsername(Username username);
+
+  /** Whether a user has the name; a registration checks it before the unique index has to. */
+  boolean existsByUsername(Username username);
 }

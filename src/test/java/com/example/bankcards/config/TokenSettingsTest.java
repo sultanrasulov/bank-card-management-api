@@ -27,7 +27,8 @@ class TokenSettingsTest {
               "bank.time-zone=Europe/Moscow",
               "bank.card.encryption-key=" + ENCRYPTION_KEY,
               "bank.card.hash-key=" + HASH_KEY)
-          .withPropertyValues(BindingErrors.defaults());
+          .withPropertyValues(BindingErrors.defaults())
+          .withPropertyValues(BindingErrors.admin());
 
   @Test
   void aMissingSigningKeyIsNamedOnce() {
@@ -92,6 +93,7 @@ class TokenSettingsTest {
             "bank.card.encryption-key=" + ENCRYPTION_KEY,
             "bank.card.hash-key=" + HASH_KEY,
             "bank.token.signing-key=" + SIGNING_KEY)
+        .withPropertyValues(BindingErrors.admin())
         .run(context ->
             assertThat(context.getBean(BankProperties.class).token().ttl())
                 .isEqualTo(Duration.ofMinutes(30)));

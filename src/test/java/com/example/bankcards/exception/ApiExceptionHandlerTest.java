@@ -3,14 +3,19 @@ package com.example.bankcards.exception;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
+import com.example.bankcards.entity.DomainCode;
+import com.example.bankcards.entity.DomainException;
 import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.MethodParameter;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ProblemDetail;
@@ -44,6 +49,46 @@ class ApiExceptionHandlerTest {
 
     assertThat(problem(response, 500, "internal").getDetail()).doesNotContain("cause-text");
     assertThat(output.getOut()).contains("Answered 500 internal").contains("cause-text");
+  }
+
+  @Test
+  void aDomainErrorAnswersTheStatusOfItsCategoryWithItsCode() {
+    assertThat(
+            problem(
+                    handler.handleDomain(new DomainException(DomainCode.USER_NOT_FOUND), request),
+                    404,
+                    "user.not_found")
+                .getDetail())
+        .isEqualTo("The user does not exist");
+    problem(
+        handler.handleDomain(new DomainException(DomainCode.DUPLICATE_USERNAME), request),
+        409,
+        "user.duplicate_username");
+  }
+
+  // A field's rule is checked by the controller, which names the field; one that reaches the
+  // boundary unnamed was never checked there.
+  @Test
+  void aDomainErrorOfAFieldIsADefect(CapturedOutput output) {
+    ResponseEntity<Object> response =
+        handler.handleDomain(new DomainException(DomainCode.IDENTIFIER_INVALID), request);
+
+    problem(response, 500, "internal");
+    assertThat(output.getOut()).contains("Answered 500 internal");
+  }
+
+  @Test
+  void aBrokenUniqueNameAnswersItsCode() {
+    problem(
+        handler.handleConstraint(violation("uq_users_username"), request),
+        409,
+        "user.duplicate_username");
+  }
+
+  @Test
+  void aBrokenConstraintOutsideTheMappingIsADefect(CapturedOutput output) {
+    problem(handler.handleConstraint(violation("ck_users_username"), request), 500, "internal");
+    assertThat(output.getOut()).contains("Answered 500 internal");
   }
 
   // A constraint on a whole record would leave the client an empty list of broken fields.
@@ -146,5 +191,11 @@ class ApiExceptionHandlerTest {
     assertThat(problem.getProperties()).containsEntry("code", code);
     assertThat(problem.getInstance()).hasToString(PATH);
     return problem;
+  }
+
+  private static DataIntegrityViolationException violation(String constraint) {
+    return new DataIntegrityViolationException(
+        "could not execute statement",
+        new PSQLException(new ServerErrorMessage("SERROR\0C23505\0n" + constraint + "\0")));
   }
 }

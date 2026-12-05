@@ -1,5 +1,6 @@
 package com.example.bankcards.exception;
 
+import com.example.bankcards.entity.DomainCode;
 import java.net.URI;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -29,6 +30,12 @@ final class Problems {
     return response(code, status, path, headers, List.of());
   }
 
+  /** The document of a domain error, with the status of its category. */
+  static ResponseEntity<Object> domain(DomainCode code, int status, String path) {
+    return response(
+        code.code(), DomainCodes.detail(code), status, path, HttpHeaders.EMPTY, List.of());
+  }
+
   /** The document of {@code request.invalid}, which alone names the broken fields. */
   static ResponseEntity<Object> invalid(String path, List<FieldProblem> errors) {
     ErrorCode code = ErrorCode.REQUEST_INVALID;
@@ -37,15 +44,25 @@ final class Problems {
 
   private static ResponseEntity<Object> response(
       ErrorCode code, int status, String path, HttpHeaders headers, List<FieldProblem> errors) {
+    return response(code.code(), code.detail(), status, path, headers, errors);
+  }
+
+  private static ResponseEntity<Object> response(
+      String code,
+      String detail,
+      int status,
+      String path,
+      HttpHeaders headers,
+      List<FieldProblem> errors) {
     ProblemDetail problem =
-        ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(status), code.detail());
+        ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(status), detail);
     // Spring leaves the type out, which RFC 9457 reads as about:blank; the document states it.
     problem.setType(BLANK);
     URI instance = instance(path);
     if (instance != null) {
       problem.setInstance(instance);
     }
-    problem.setProperty("code", code.code());
+    problem.setProperty("code", code);
     if (!errors.isEmpty()) {
       problem.setProperty("errors", errors);
     }
@@ -61,10 +78,14 @@ final class Problems {
    * its cause.
    */
   static void log(Logger log, ErrorCode code, int status, @Nullable Throwable cause) {
+    log(log, code.code(), status, cause);
+  }
+
+  static void log(Logger log, String code, int status, @Nullable Throwable cause) {
     if (status >= 500) {
-      log.atError().setCause(cause).log("Answered {} {}", status, code.code());
+      log.atError().setCause(cause).log("Answered {} {}", status, code);
     } else {
-      log.debug("Answered {} {}", status, code.code());
+      log.debug("Answered {} {}", status, code);
     }
   }
 

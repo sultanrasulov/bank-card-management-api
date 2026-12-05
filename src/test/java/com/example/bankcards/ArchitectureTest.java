@@ -30,6 +30,7 @@ import com.example.bankcards.entity.RegisteredAt;
 import com.example.bankcards.entity.Username;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.AccessTarget.CodeUnitAccessTarget;
+import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
@@ -64,6 +65,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.webmvc.error.ErrorController;
 import org.springframework.data.repository.Repository;
+import org.springframework.stereotype.Service;
 import org.springframework.web.bind.annotation.RestController;
 
 class ArchitectureTest {
@@ -224,12 +226,47 @@ class ArchitectureTest {
   }
 
   @Test
-  void noClassReadsTheDatabaseDriversOwnTypes() {
+  void onlyTheConstraintTranslatorReadsTheDatabaseDriversOwnTypes() {
     noClasses()
+        .that()
+        .doNotHaveFullyQualifiedName(EXCEPTION + ".ConstraintTranslator")
         .should()
         .dependOnClassesThat()
         .resideInAPackage("org.postgresql..")
-        .because("only the constraint translator, when it arrives, reads PostgreSQL's own error")
+        .because("one class reads PostgreSQL's own error, by the name of the broken constraint")
+        .check(CLASSES);
+  }
+
+  @Test
+  void servicesAreServices() {
+    classes()
+        .that()
+        .areAnnotatedWith(Service.class)
+        .should(resideInAPackage(SERVICE).and(haveSimpleNameEndingWith("Service")))
+        .because("the use cases are the service package, and their classes say what they are")
+        .check(CLASSES);
+  }
+
+  @Test
+  void noServiceDependsOnAnotherService() {
+    classes()
+        .that()
+        .areAnnotatedWith(Service.class)
+        .should(DEPEND_ON_NO_OTHER_SERVICE)
+        .because("a use case is one transaction, never one nested in another, and no cycle forms")
+        .check(CLASSES);
+  }
+
+  @Test
+  void servicesCatchNothing() {
+    codeUnits()
+        .that()
+        .areDeclaredInClassesThat()
+        .resideInAPackage(SERVICE)
+        .should(HAVE_NO_TRY_CATCH_BLOCK)
+        .because(
+            "a caught error would commit a partial write or lose the real error at commit; errors"
+                + " travel to the HTTP boundary")
         .check(CLASSES);
   }
 
@@ -538,6 +575,35 @@ class ArchitectureTest {
             events.add(
                 SimpleConditionEvent.violated(
                     field, field.getFullName() + " is written by " + namesOf(writers)));
+          }
+        }
+      };
+
+  private static final ArchCondition<JavaClass> DEPEND_ON_NO_OTHER_SERVICE =
+      new ArchCondition<>("depend on no other @Service") {
+        @Override
+        public void check(JavaClass service, ConditionEvents events) {
+          service.getDirectDependenciesFromSelf().stream()
+              .map(Dependency::getTargetClass)
+              .filter(target -> !target.equals(service))
+              .filter(target -> target.isAnnotatedWith(Service.class))
+              .distinct()
+              .forEach(other ->
+                  events.add(
+                      SimpleConditionEvent.violated(
+                          service, service.getName() + " depends on " + other.getName())));
+        }
+      };
+
+  // The bytecode's exception table, so try-with-resources and finally count as well.
+  private static final ArchCondition<JavaCodeUnit> HAVE_NO_TRY_CATCH_BLOCK =
+      new ArchCondition<>("have no try/catch block") {
+        @Override
+        public void check(JavaCodeUnit codeUnit, ConditionEvents events) {
+          if (!codeUnit.getTryCatchBlocks().isEmpty()) {
+            events.add(
+                SimpleConditionEvent.violated(
+                    codeUnit, codeUnit.getFullName() + " has a try/catch block"));
           }
         }
       };

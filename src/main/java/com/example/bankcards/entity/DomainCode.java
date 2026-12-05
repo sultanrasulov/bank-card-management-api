@@ -11,6 +11,7 @@ public enum DomainCode {
   CARD_NOT_BLOCKED("card.not_blocked", Category.CONFLICT),
   CARDHOLDER_NOT_ACTIVE("user.cardholder_not_active", Category.CONFLICT),
   CARDHOLDER_NOT_CUSTOMER("user.cardholder_not_customer", Category.CONFLICT),
+  DUPLICATE_USERNAME("user.duplicate_username", Category.CONFLICT),
   EXPIRY_DATE_IN_PAST("card.expiry_date_in_past", Category.INVALID),
   IDENTIFIER_INVALID("identifier.invalid", Category.INVALID),
   INSUFFICIENT_FUNDS("card.insufficient_funds", Category.CONFLICT),
@@ -18,7 +19,8 @@ public enum DomainCode {
   MONEY_INVALID("money.invalid", Category.INVALID),
   NON_POSITIVE_TRANSFER_AMOUNT("transfer.non_positive_amount", Category.INVALID),
   PASSWORD_INVALID("password.invalid", Category.INVALID),
-  USERNAME_INVALID("username.invalid", Category.INVALID);
+  USERNAME_INVALID("username.invalid", Category.INVALID),
+  USER_NOT_FOUND("user.not_found", Category.NOT_FOUND);
 
   /** Whether the input is wrong, the object absent, or the action impossible in its state. */
   public enum Category {

@@ -130,6 +130,10 @@ bank:
     window: 15m
     # One login takes two keys; a key holds at most a limit of instants.
     max-entries: 10000
+  # No default: a start without the first admin's credentials stops and names them.
+  admin:
+    username: ${ADMIN_USERNAME}
+    password: ${ADMIN_PASSWORD}
 
 ---
 # A developer at a terminal reads plain text, with the request's context on every line and, after

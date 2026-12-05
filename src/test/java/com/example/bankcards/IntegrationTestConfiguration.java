@@ -13,8 +13,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * The beans the one integration-test context adds: its database, its clock, the recorder of
- * Hibernate's statements and two failing filters.
+ * The beans the one integration-test context adds: its database, its clock, the race gate, the
+ * recorder of Hibernate's statements and two failing filters.
  */
 @TestConfiguration(proxyBeanMethods = false)
 class IntegrationTestConfiguration {
@@ -37,6 +37,12 @@ class IntegrationTestConfiguration {
   @Primary
   MutableClock testClock() {
     return new MutableClock();
+  }
+
+  // Static, as every BeanPostProcessor, so it is ready before the repository it wraps.
+  @Bean
+  static RaceGate raceGate() {
+    return new RaceGate();
   }
 
   @Bean

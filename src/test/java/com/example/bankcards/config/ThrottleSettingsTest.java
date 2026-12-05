@@ -31,6 +31,7 @@ class ThrottleSettingsTest {
             "bank.card.encryption-key=" + BindingErrors.key(1),
             "bank.card.hash-key=" + BindingErrors.key(2),
             "bank.token.signing-key=" + BindingErrors.key(3))
+        .withPropertyValues(BindingErrors.admin())
         .run(context ->
             assertThat(context.getBean(ThrottleSettings.class))
                 .isEqualTo(new ThrottleSettings(5, 50, Duration.ofMinutes(15), 10_000)));

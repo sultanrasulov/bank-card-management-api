@@ -28,6 +28,7 @@ class PasswordSettingsTest {
             "bank.card.encryption-key=" + BindingErrors.key(1),
             "bank.card.hash-key=" + BindingErrors.key(2),
             "bank.token.signing-key=" + BindingErrors.key(3))
+        .withPropertyValues(BindingErrors.admin())
         .run(context ->
             assertThat(context.getBean(PasswordEncoder.class).encode("a-password-of-length"))
                 .startsWith("{bcrypt}$2a$12$"));

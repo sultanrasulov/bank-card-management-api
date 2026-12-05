@@ -28,6 +28,7 @@ final class DomainCodes {
       case CARD_NOT_BLOCKED -> "The card is not blocked";
       case CARDHOLDER_NOT_ACTIVE -> "The cardholder is suspended";
       case CARDHOLDER_NOT_CUSTOMER -> "The user is not a cardholder";
+      case DUPLICATE_USERNAME -> "Another user has this username";
       case EXPIRY_DATE_IN_PAST -> "The expiry date has passed";
       case IDENTIFIER_INVALID -> "must be a UUID other than the nil UUID";
       case INSUFFICIENT_FUNDS -> "The card does not have enough money for this transfer";
@@ -37,6 +38,7 @@ final class DomainCodes {
       case PASSWORD_INVALID -> "must have at least 15 characters and at most 72 bytes in UTF-8";
       case USERNAME_INVALID ->
           "must have 3 to 50 characters, each a letter, a digit, a dot, an underscore or a hyphen";
+      case USER_NOT_FOUND -> "The user does not exist";
     };
   }
 }

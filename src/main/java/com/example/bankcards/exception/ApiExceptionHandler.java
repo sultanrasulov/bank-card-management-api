@@ -1,12 +1,18 @@
 package com.example.bankcards.exception;
 
+import com.example.bankcards.entity.DomainCode;
+import com.example.bankcards.entity.DomainException;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.MessageSourceResolvable;
+import org.springframework.core.MethodParameter;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -17,12 +23,16 @@ import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.method.ParameterErrors;
+import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -45,6 +55,19 @@ final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   @ExceptionHandler(Exception.class)
   ResponseEntity<Object> handleUnexpected(Exception exception, HttpServletRequest request) {
     return answer(ErrorCode.INTERNAL, exception, request, HttpHeaders.EMPTY);
+  }
+
+  @ExceptionHandler(DomainException.class)
+  ResponseEntity<Object> handleDomain(DomainException exception, HttpServletRequest request) {
+    return answer(exception.code(), exception, request);
+  }
+
+  // A unique index refuses the second of two requests that both passed the service's check.
+  @ExceptionHandler(DataIntegrityViolationException.class)
+  ResponseEntity<Object> handleConstraint(
+      DataIntegrityViolationException exception, HttpServletRequest request) {
+    DomainCode code = ConstraintTranslator.translate(exception);
+    return code == null ? handleUnexpected(exception, request) : answer(code, exception, request);
   }
 
   // Login alone raises it: the chain refuses with exceptions of its own.
@@ -96,11 +119,47 @@ final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     List<FieldProblem> errors =
         exception.getBindingResult().getFieldErrors().stream()
             .map(ApiExceptionHandler::fieldProblem)
+            .toList();
+    return invalid(errors, exception, servlet);
+  }
+
+  private static ResponseEntity<Object> invalid(
+      List<FieldProblem> errors, Exception exception, ServletWebRequest servlet) {
+    List<FieldProblem> sorted =
+        errors.stream()
             .sorted(Comparator.comparing(FieldProblem::field).thenComparing(FieldProblem::code))
             .toList();
     ErrorCode code = ErrorCode.REQUEST_INVALID;
     Problems.log(log, code, code.status().value(), exception);
-    return Problems.invalid(servlet.getRequest().getRequestURI(), errors);
+    return Problems.invalid(servlet.getRequest().getRequestURI(), sorted);
+  }
+
+  // A broken rule of a parameter, such as the nil identifier in a path, names the parameter.
+  @Override
+  protected @Nullable ResponseEntity<Object> handleHandlerMethodValidationException(
+      HandlerMethodValidationException exception,
+      HttpHeaders headers,
+      HttpStatusCode status,
+      WebRequest request) {
+    if (!(request instanceof ServletWebRequest servlet)) {
+      return super.handleHandlerMethodValidationException(exception, headers, status, request);
+    }
+    List<FieldProblem> errors = new ArrayList<>();
+    for (ParameterValidationResult result : exception.getParameterValidationResults()) {
+      if (result instanceof ParameterErrors bean) {
+        if (bean.hasGlobalErrors()) {
+          throw new IllegalStateException(
+              "A constraint of " + bean.getObjectName() + " names no field");
+        }
+        bean.getFieldErrors().forEach(error -> errors.add(fieldProblem(error)));
+      } else {
+        String name = parameterName(result.getMethodParameter());
+        result
+            .getResolvableErrors()
+            .forEach(error -> errors.add(fieldProblem(name, constraint(error))));
+      }
+    }
+    return invalid(errors, exception, servlet);
   }
 
   // Spring writes a rejected method at WARN; a 4xx is an expected answer, logged at DEBUG.
@@ -140,13 +199,46 @@ final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     return Problems.response(code, status, request.getRequestURI(), headers);
   }
 
+  // A field's code belongs to request.invalid, which the controller's checks answer with the
+  // field's name; one that reaches here was never checked there, so it is a defect.
+  private static ResponseEntity<Object> answer(
+      DomainCode code, Exception exception, HttpServletRequest request) {
+    if (ErrorCatalog.fieldCodes().contains(code.code())) {
+      return answer(ErrorCode.INTERNAL, exception, request, HttpHeaders.EMPTY);
+    }
+    int status = DomainCodes.status(code.category()).value();
+    Problems.log(log, code.code(), status, exception);
+    return Problems.domain(code, status, request.getRequestURI());
+  }
+
   private static FieldProblem fieldProblem(FieldError error) {
-    String constraint = Objects.requireNonNull(error.getCode(), "a constraint");
+    return fieldProblem(error.getField(), Objects.requireNonNull(error.getCode(), "a constraint"));
+  }
+
+  private static FieldProblem fieldProblem(String field, String constraint) {
     FieldCodes.FieldCode code = FieldCodes.of(constraint);
     if (code == null) {
       throw new IllegalStateException("The constraint " + constraint + " has no field code");
     }
-    return new FieldProblem(error.getField(), code.code(), code.detail());
+    return new FieldProblem(field, code.code(), code.detail());
+  }
+
+  // The name the client wrote: a path variable's own, else the parameter's.
+  private static String parameterName(MethodParameter parameter) {
+    PathVariable variable = parameter.getParameterAnnotation(PathVariable.class);
+    if (variable != null && !variable.name().isEmpty()) {
+      return variable.name();
+    }
+    return Objects.requireNonNull(parameter.getParameterName(), "a compiled parameter name");
+  }
+
+  // Spring lists a broken rule's codes from the most specific to the constraint's bare name.
+  private static String constraint(MessageSourceResolvable error) {
+    String[] codes = error.getCodes();
+    if (codes == null || codes.length == 0) {
+      throw new IllegalStateException("A broken rule of a parameter names no constraint");
+    }
+    return codes[codes.length - 1];
   }
 
   private static HttpHeaders challenge(String value) {

@@ -1,5 +1,6 @@
 package com.example.bankcards.config;
 
+import com.example.bankcards.dto.ValidUsername;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -21,6 +22,7 @@ import org.springframework.validation.annotation.Validated;
  * @param token the settings of access tokens
  * @param password the settings of password hashing
  * @param throttle the limits of failed logins
+ * @param admin the first admin, registered at startup when no user has the name
  */
 @ConfigurationProperties("bank")
 @Validated
@@ -30,7 +32,8 @@ record BankProperties(
     @Valid @DefaultValue Card card,
     @Valid @DefaultValue Token token,
     @Valid @DefaultValue Passwords password,
-    @Valid @DefaultValue Throttle throttle) {
+    @Valid @DefaultValue Throttle throttle,
+    @Valid @DefaultValue Admin admin) {
 
   /**
    * The keys that protect a card number. Created even when no property under {@code bank.card} is
@@ -74,4 +77,14 @@ record BankProperties(
       @Min(1) int addressLimit,
       @NotNull @DurationMin(seconds = 1) Duration window,
       @Min(2) int maxEntries) {}
+
+  /**
+   * The first admin's credentials. Created even when no property under {@code bank.admin} is set,
+   * so a missing one is reported by name.
+   *
+   * @param username the name the first admin logs in with
+   * @param password the first admin's password, until an admin sets another
+   */
+  record Admin(
+      @NotNull @ValidUsername String username, @NotNull @ValidPasswordSecret Secret password) {}
 }
