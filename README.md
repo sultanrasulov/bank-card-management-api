@@ -2,7 +2,7 @@
 
 A REST backend for bank cards: an admin issues and manages cards and users, a cardholder views their cards, transfers money between them and asks to block one.
 
-The service is built in phases (`docs/design.md`, §11). This phase is the walking skeleton: the build, the image and the composed stack, health, the API documentation, and a security chain that refuses every other path. The business endpoints arrive with the next phases.
+The service is built in phases (`docs/design.md`, §11). So far it logs users in, checks their tokens and roles, and lets an admin manage users and every user change their own password. Cards, transfers and block requests arrive with the next phases.
 
 ## Prerequisites
 
@@ -77,6 +77,95 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Unauthorized","status":401,"detail":"A valid access token is required","instance":"/api/v1/me/cards","code":"auth.unauthenticated","requestId":"6f1c2a9e-5b7d-4c1e-9a3f-2d8e7b6c5a41"}
 ```
 
+The service registers its first admin at the first start, from `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env.example`. The admin logs in and keeps the token:
+
+<!-- walkthrough -->
+```sh
+ADMIN_TOKEN=$(curl --fail-with-body --silent --show-error \
+  --header 'Content-Type: application/json' \
+  --data '{"username":"admin","password":"dev-only-admin-password-do-not-deploy"}' \
+  "$BASE_URL/api/v1/auth/login" | jq -r .accessToken)
+```
+
+The admin registers a cardholder, whose first password the admin knows until the cardholder changes it:
+
+<!-- walkthrough -->
+```sh
+curl --fail-with-body --silent --show-error \
+  --header "Authorization: Bearer $ADMIN_TOKEN" \
+  --header 'Content-Type: application/json' \
+  --data '{"username":"anna","password":"anna-first-password","role":"USER"}' \
+  "$BASE_URL/api/v1/admin/users" | jq .
+```
+
+```json
+{
+  "id": "0193b7a4-5c2e-7d1f-9a8b-3c4d5e6f7a8b",
+  "username": "anna",
+  "role": "USER",
+  "status": "ACTIVE",
+  "registeredAt": "2026-12-05T10:15:30.123456Z"
+}
+```
+
+The cardholder logs in:
+
+<!-- walkthrough -->
+```sh
+ANNA_TOKEN=$(curl --fail-with-body --silent --show-error \
+  --header 'Content-Type: application/json' \
+  --data '{"username":"anna","password":"anna-first-password"}' \
+  "$BASE_URL/api/v1/auth/login" | jq -r .accessToken)
+```
+
+The admin's paths are closed to a cardholder, so the service answers 403:
+
+<!-- walkthrough -->
+```sh
+curl --silent --show-error --write-out '\n' \
+  --header "Authorization: Bearer $ANNA_TOKEN" \
+  "$BASE_URL/api/v1/admin/users"
+```
+
+```json
+{"type":"about:blank","title":"Forbidden","status":403,"detail":"The caller's role has no access here","instance":"/api/v1/admin/users","code":"auth.forbidden","requestId":"…"}
+```
+
+The cardholder takes the password out of the admin's knowledge by changing it, which answers 204. Every token issued in an earlier second stops working, so the cardholder logs in again:
+
+<!-- walkthrough -->
+```sh
+curl --fail-with-body --silent --show-error --request PUT \
+  --header "Authorization: Bearer $ANNA_TOKEN" \
+  --header 'Content-Type: application/json' \
+  --data '{"currentPassword":"anna-first-password","newPassword":"anna-second-password"}' \
+  "$BASE_URL/api/v1/me/password"
+```
+
+The old password no longer logs in, and the service answers 401:
+
+<!-- walkthrough -->
+```sh
+curl --silent --show-error --write-out '\n' \
+  --header 'Content-Type: application/json' \
+  --data '{"username":"anna","password":"anna-first-password"}' \
+  "$BASE_URL/api/v1/auth/login"
+```
+
+```json
+{"type":"about:blank","title":"Unauthorized","status":401,"detail":"The username or the password is wrong","instance":"/api/v1/auth/login","code":"auth.invalid_credentials","requestId":"…"}
+```
+
+The new one does:
+
+<!-- walkthrough -->
+```sh
+ANNA_TOKEN=$(curl --fail-with-body --silent --show-error \
+  --header 'Content-Type: application/json' \
+  --data '{"username":"anna","password":"anna-second-password"}' \
+  "$BASE_URL/api/v1/auth/login" | jq -r .accessToken)
+```
+
 ## Stop and reset
 
 ```sh
@@ -95,7 +184,7 @@ or `make down`. It stops the stack and deletes the database volume, so the next 
 | `make openapi` | Regenerates `docs/openapi.yaml` from the running code |
 | `make mutation` | Mutation testing of the domain with PIT: a report in `target/pit-reports/index.html`, without a threshold |
 | `make requirement R=R15` | Every test of one requirement |
-| `make smoke` | The composed stack, the walkthrough above, the smoke tests and a graceful stop, in a Compose project of its own; it ends by removing that stack and its data, and leaves the stack of `make run` alone. While another stack holds the ports, give it others: `APP_PORT=18080 DB_PORT=15432 make smoke` |
+| `make smoke` | The composed stack, the walkthrough above, the smoke tests and a graceful stop, in a Compose project of its own; it starts and ends by removing that stack and its data, and leaves the stack of `make run` alone. While another stack holds the ports, give it others: `APP_PORT=18080 DB_PORT=15432 make smoke` |
 
 To run the service from an IDE against the composed database, start PostgreSQL alone and give the service the development values of `.env.example`, the profile and the password:
 
@@ -104,7 +193,7 @@ docker compose up --wait postgres
 (set -a; . ./.env.example; SPRING_PROFILES_ACTIVE=dev SPRING_DATASOURCE_PASSWORD=dev-only-database-password ./mvnw spring-boot:run)
 ```
 
-The default database URL names `localhost:5432`. With another `DB_PORT`, set `SPRING_DATASOURCE_URL` too, for example `jdbc:postgresql://localhost:15432/bank`.
+The service then registers the first admin from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, who logs in as in the walkthrough. The default database URL names `localhost:5432`. With another `DB_PORT`, set `SPRING_DATASOURCE_URL` too, for example `jdbc:postgresql://localhost:15432/bank`.
 
 The design, with every decision and its reason, is [`docs/design.md`](docs/design.md).
 

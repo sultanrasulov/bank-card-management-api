@@ -21,7 +21,7 @@ Stack: Java 21, Spring Boot 4.1, PostgreSQL 18, Docker Compose. Each exact versi
 - `./mvnw test`: unit tests only, without Docker.
 - One test: `./mvnw test -Dtest='CardTest#closeFailsWhenTheBalanceIsNotZero'`; one integration test: `./mvnw verify -Dit.test='CardIssueIT' -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true`, since the coverage thresholds fail on a subset of the tests.
 - `make requirement R=R11`: every test of one requirement (design §12).
-- `make smoke`: the composed stack, the README's walkthrough, the tests tagged `smoke`, and a graceful stop with exit code 143, as a Compose project of its own; it ends by removing that stack and its data, and never touches the stack of `make run`.
+- `make smoke`: the composed stack, the README's walkthrough, the tests tagged `smoke`, and a graceful stop with exit code 143, as a Compose project of its own; it starts and ends by removing that stack and its data, and never touches the stack of `make run`.
 - `make fmt`: Spotless apply. `make openapi`: regenerates `docs/openapi.yaml`. `make mutation`: PIT on `entity`, a report.
 - `pre-commit install --hook-type pre-commit --hook-type commit-msg` once per clone: every commit then runs `.pre-commit-config.yaml` (basic checks, gitleaks, hadolint, Conventional Commits, `spotless:check`).
 

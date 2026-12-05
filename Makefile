@@ -20,11 +20,14 @@ down:
 # and a graceful stop, whose exit code must be 143. On a failure it prints the logs of both
 # services; it always ends with the stack and its data removed. A run that finds no smoke test
 # fails.
-# A Compose project of its own: the run never reuses, nor removes, the stack of make run.
+# A Compose project of its own: the run never reuses, nor removes, the stack of make run. It
+# starts by removing what an interrupted run of its own left, since the walkthrough registers a
+# user and expects an empty database.
 smoke: export COMPOSE_PROJECT_NAME = bank-card-management-api-smoke
 smoke: check-compose
 	@trap 'status=$$?; if [ $$status -ne 0 ]; then docker compose logs --no-color; fi; docker compose down -v; exit $$status' EXIT; \
 	set -eu; \
+	docker compose down -v; \
 	REVISION=$$(git rev-parse HEAD 2>/dev/null || echo unknown) docker compose up --build --wait; \
 	./scripts/walkthrough.sh README.md; \
 	./mvnw -B test -Dgroups=smoke -Dtest.excludedGroups= -DfailIfNoTests=true -Djacoco.skip=true; \

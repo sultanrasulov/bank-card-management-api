@@ -614,7 +614,7 @@ Commit: `docs(readme): walk through login and user management`
   3. the cardholder logs in;
   4. the cardholder gets 403 on `/admin/users`;
   5. the cardholder changes their own password;
-  6. the old token answers 401.
+  6. the old password answers 401 and the new one logs in. Revocation counts whole seconds, so on a real clock the old token may share the change's second and live on; the integration tests show it on the test clock.
 - **`SmokeTest`** asserts what the walkthrough only prints.
 - **`make smoke`** begins with `docker compose down -v`.
 - **The IDE command** with the new variables.
