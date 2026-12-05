@@ -97,11 +97,11 @@ public class User {
     this.role = Objects.requireNonNull(role, "role");
   }
 
-  /** Sets a new password; tokens issued before {@code now} stop being accepted. */
+  /** Sets a new password, which ends every token issued for the one before. */
   public void changePassword(PasswordHash passwordHash, Instant now) {
     Objects.requireNonNull(passwordHash, "passwordHash");
     PasswordChangedAt changedAt = new PasswordChangedAt(now);
-    // Tokens issued before the last change stay refused only while this moment never moves back.
+    // A clock that stepped back would record the last change as made before the one it replaced.
     if (changedAt.isBefore(passwordChangedAt)) {
       throw new IllegalArgumentException("A password cannot change before its last change");
     }

@@ -14,6 +14,7 @@ import com.example.bankcards.entity.UserId;
 import com.example.bankcards.entity.UserStatus;
 import com.example.bankcards.entity.Username;
 import com.example.bankcards.repository.UserRepository;
+import com.example.bankcards.security.PasswordFingerprint;
 import com.example.bankcards.security.WithSecurityChain;
 import com.example.bankcards.service.UserService;
 import java.io.UnsupportedEncodingException;
@@ -70,6 +71,7 @@ class AdminUserControllerTest {
                 .subject(admin.id().value().toString())
                 .issuedAt(Builders.NOW.plusSeconds(1))
                 .expiresAt(Builders.NOW.plusSeconds(1801))
+                .claim(PasswordFingerprint.CLAIM, WithSecurityChain.Fingerprints.of(admin))
                 .build());
     given(users.findById(admin.id())).willReturn(Optional.of(admin));
   }

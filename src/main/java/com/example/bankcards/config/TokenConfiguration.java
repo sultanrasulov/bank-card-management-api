@@ -1,5 +1,6 @@
 package com.example.bankcards.config;
 
+import com.example.bankcards.security.PasswordFingerprint;
 import com.example.bankcards.security.TokenCodecs;
 import com.example.bankcards.security.TokenIssuer;
 import com.example.bankcards.security.TokenSettings;
@@ -25,8 +26,14 @@ class TokenConfiguration {
   }
 
   @Bean
-  TokenIssuer tokenIssuer(JwtEncoder encoder, BankProperties properties) {
-    return new TokenIssuer(encoder, new TokenSettings(properties.token().ttl()));
+  PasswordFingerprint passwordFingerprint(BankProperties properties) {
+    return new PasswordFingerprint(signingKey(properties));
+  }
+
+  @Bean
+  TokenIssuer tokenIssuer(
+      JwtEncoder encoder, BankProperties properties, PasswordFingerprint fingerprints) {
+    return new TokenIssuer(encoder, new TokenSettings(properties.token().ttl()), fingerprints);
   }
 
   // Validation has passed by the time a bean is built, so the key is there and well formed.

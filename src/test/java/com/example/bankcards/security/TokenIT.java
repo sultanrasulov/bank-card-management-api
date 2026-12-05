@@ -132,7 +132,14 @@ class TokenIT {
 
   @ParameterizedTest
   @ValueSource(
-      strings = {"alg none", "another key", "another algorithm", "another typ", "another issuer"})
+      strings = {
+        "alg none",
+        "another key",
+        "another algorithm",
+        "another typ",
+        "another issuer",
+        "no pfp"
+      })
   void aForgedTokenIsRefusedAsInvalid(String change, CapturedOutput output) throws Exception {
     User user = users.save(Builders.aUser().build());
 
@@ -191,26 +198,34 @@ class TokenIT {
     assertThat(event.at("/user/id").asString()).isEqualTo(user.id().value().toString());
   }
 
-  // Revocation compares whole seconds: a token from the second of the change survives it.
+  // The clock stands still: a token issued at the very moment of the change is refused.
   @Test
-  void aTokenFromTheSecondOfAPasswordChangeIsAccepted() throws Exception {
-    Instant change = REGISTERED.plusSeconds(120).plusMillis(900);
-    User user = changedPasswordAt(change);
+  void aTokenIssuedForThePasswordBeforeAChangeIsRefusedAsRevoked(CapturedOutput output)
+      throws Exception {
+    User user = users.save(Builders.aUser().build());
+    String token = tokenFor(user);
 
-    String token = tokenAt(user, change.truncatedTo(ChronoUnit.SECONDS));
+    passwordChanged(user);
 
-    problem(get("/api/v1/me/nothing", token), 404, "request.not_found");
+    JsonNode event = assertRefused(output, get("/api/v1/me/cards", token), "revoked");
+    assertThat(event.at("/user/id").asString()).isEqualTo(user.id().value().toString());
   }
 
   @Test
-  void aTokenFromTheSecondBeforeAPasswordChangeIsRefusedAsRevoked(CapturedOutput output)
+  void aTokenThatCarriesAnotherFingerprintIsRefusedAsRevoked(CapturedOutput output)
       throws Exception {
-    Instant change = REGISTERED.plusSeconds(120);
-    User user = changedPasswordAt(change);
+    User user = users.save(Builders.aUser().build());
 
-    String token = tokenAt(user, change.minusSeconds(1));
+    String token = signed(user.id().value().toString(), clock.instant());
 
     assertRefused(output, get("/api/v1/me/cards", token), "revoked");
+  }
+
+  @Test
+  void aTokenIssuedAfterAPasswordChangeIsAccepted() throws Exception {
+    User user = passwordChanged(users.save(Builders.aUser().build()));
+
+    problem(get("/api/v1/me/nothing", tokenFor(user)), 404, "request.not_found");
   }
 
   // The public paths never read the header, so a client that keeps sending a stale token still
@@ -294,20 +309,15 @@ class TokenIT {
     return problem;
   }
 
-  private User changedPasswordAt(Instant change) {
-    User user = users.save(Builders.aUser().build());
+  // Every setting of a password makes a new hash, as each has its own salt.
+  private User passwordChanged(User user) {
     User stored = users.findById(user.id()).orElseThrow();
-    stored.changePassword(new PasswordHash("{bcrypt}$2a$12$changed"), change);
-    clock.set(change.plusSeconds(1));
+    stored.changePassword(new PasswordHash("{bcrypt}$2a$12$changed"), clock.instant());
     return users.save(stored);
   }
 
   private String tokenFor(User user) {
-    return issuer.issue(user.id(), clock.instant()).value();
-  }
-
-  private String tokenAt(User user, Instant issuedAt) {
-    return issuer.issue(user.id(), issuedAt).value();
+    return issuer.issue(user.id(), user.passwordHash(), clock.instant()).value();
   }
 
   private String signed(String subject, Instant issuedAt) {
@@ -327,6 +337,14 @@ class TokenIT {
           Tokens.signed(key(), MacAlgorithm.HS256, subject, now, h -> h.type("at+jwt"), c -> {});
       case "another issuer" ->
           Tokens.signed(key(), MacAlgorithm.HS256, subject, now, h -> {}, c -> c.issuer("x"));
+      case "no pfp" ->
+          Tokens.signed(
+              key(),
+              MacAlgorithm.HS256,
+              subject,
+              now,
+              h -> {},
+              c -> c.claims(m -> m.remove("pfp")));
       default -> throw new IllegalArgumentException(change);
     };
   }

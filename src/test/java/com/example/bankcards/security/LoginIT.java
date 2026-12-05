@@ -134,7 +134,7 @@ class LoginIT {
   @Test
   void anExpiredTokenInTheHeaderIsIgnored() throws Exception {
     User user = users.save(Builders.aUser().password(PASSWORD, encoder).build());
-    String stale = issuer.issue(user.id(), clock.instant()).value();
+    String stale = issuer.issue(user.id(), user.passwordHash(), clock.instant()).value();
     clock.advance(Duration.ofHours(1));
 
     HttpResponse<String> response = logIn(user.username().value(), PASSWORD.value(), stale);

@@ -111,6 +111,8 @@ class SmokeTest {
             body("currentPassword", FIRST, "newPassword", SECOND));
     assertThat(changed.statusCode()).isEqualTo(204);
     assertProblem(
+        send(cardholder, "GET", "/api/v1/admin/users", null), 401, "auth.unauthenticated");
+    assertProblem(
         send(null, "POST", LOGIN, body("username", username, "password", FIRST)),
         401,
         "auth.invalid_credentials");

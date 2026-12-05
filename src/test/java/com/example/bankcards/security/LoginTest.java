@@ -61,7 +61,10 @@ class LoginTest {
           username -> Optional.ofNullable(users.get(username)),
           encoder,
           throttle,
-          new TokenIssuer(TokenCodecs.encoder(KEY), new TokenSettings(Duration.ofMinutes(30))),
+          new TokenIssuer(
+              TokenCodecs.encoder(KEY),
+              new TokenSettings(Duration.ofMinutes(30)),
+              new PasswordFingerprint(KEY)),
           Clock.fixed(NOW, ZoneOffset.UTC));
 
   @Test
@@ -139,7 +142,10 @@ class LoginTest {
             },
             encoder,
             throttle,
-            new TokenIssuer(TokenCodecs.encoder(KEY), new TokenSettings(Duration.ofMinutes(30))),
+            new TokenIssuer(
+                TokenCodecs.encoder(KEY),
+                new TokenSettings(Duration.ofMinutes(30)),
+                new PasswordFingerprint(KEY)),
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     assertThatExceptionOfType(DataAccessResourceFailureException.class)
@@ -217,7 +223,10 @@ class LoginTest {
             },
             encoder,
             throttle,
-            new TokenIssuer(TokenCodecs.encoder(KEY), new TokenSettings(Duration.ofMinutes(30))),
+            new TokenIssuer(
+                TokenCodecs.encoder(KEY),
+                new TokenSettings(Duration.ofMinutes(30)),
+                new PasswordFingerprint(KEY)),
             Clock.fixed(NOW, ZoneOffset.UTC));
     for (int i = 0; i < 5; i++) {
       assertThat(catchThrowable(() -> flaky.logIn(user.username(), RIGHT, ADDRESS)))

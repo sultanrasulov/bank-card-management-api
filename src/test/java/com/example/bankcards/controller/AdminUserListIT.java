@@ -49,7 +49,7 @@ class AdminUserListIT {
   @BeforeEach
   void theFirstAdminCalls() {
     User admin = users.findByUsername(new Username(TestKeys.ADMIN_USERNAME)).orElseThrow();
-    token = issuer.issue(admin.id(), clock.instant()).value();
+    token = issuer.issue(admin.id(), admin.passwordHash(), clock.instant()).value();
   }
 
   @Test

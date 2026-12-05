@@ -55,7 +55,8 @@ class SecurityConfiguration {
       HttpSecurity http,
       @Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver,
       JwtDecoder decoder,
-      UserRepository users)
+      UserRepository users,
+      PasswordFingerprint fingerprints)
       throws Exception {
     return http.authorizeHttpRequests(requests ->
             requests
@@ -78,7 +79,7 @@ class SecurityConfiguration {
                 })
                 .jwt(jwt ->
                     jwt.decoder(decoder)
-                        .jwtAuthenticationConverter(new CurrentUserConverter(users))))
+                        .jwtAuthenticationConverter(new CurrentUserConverter(users, fingerprints))))
         .addFilterAfter(new UserIdFilter(), BearerTokenAuthenticationFilter.class)
         .exceptionHandling(handling ->
             handling

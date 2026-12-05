@@ -20,6 +20,10 @@ public final class Tokens {
   /** The issuer the service writes and expects. */
   public static final String ISSUER = "bank-card-management-api";
 
+  // A fingerprint of no password: a token that carries it is refused as revoked, once every other
+  // check has passed.
+  private static final String FINGERPRINT = "AAAAAAAAAAAAAAAAAAAAAA";
+
   private Tokens() {}
 
   /**
@@ -40,7 +44,8 @@ public final class Tokens {
             .issuer(ISSUER)
             .subject(subject)
             .issuedAt(issuedAt)
-            .expiresAt(issuedAt.plusSeconds(1800));
+            .expiresAt(issuedAt.plusSeconds(1800))
+            .claim("pfp", FINGERPRINT);
     claims.accept(claimsBuilder);
     NimbusJwtEncoder encoder =
         NimbusJwtEncoder.withSecretKey(
@@ -56,9 +61,13 @@ public final class Tokens {
   public static String unsigned(String subject, Instant issuedAt) {
     String header = "{\"alg\":\"none\",\"typ\":\"JWT\"}";
     String claims =
-        "{\"iss\":\"%s\",\"sub\":\"%s\",\"iat\":%d,\"exp\":%d}"
+        "{\"iss\":\"%s\",\"sub\":\"%s\",\"iat\":%d,\"exp\":%d,\"pfp\":\"%s\"}"
             .formatted(
-                ISSUER, subject, issuedAt.getEpochSecond(), issuedAt.getEpochSecond() + 1800);
+                ISSUER,
+                subject,
+                issuedAt.getEpochSecond(),
+                issuedAt.getEpochSecond() + 1800,
+                FINGERPRINT);
     return encode(header) + "." + encode(claims) + ".";
   }
 

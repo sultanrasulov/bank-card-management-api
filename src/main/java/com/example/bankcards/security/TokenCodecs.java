@@ -62,6 +62,7 @@ public final class TokenCodecs {
             new JwtTypeValidator("JWT"),
             new JwtIssuerValidator(ISSUER),
             new JwtClaimValidator<Instant>(JwtClaimNames.IAT, Objects::nonNull),
+            new JwtClaimValidator<Object>(PasswordFingerprint.CLAIM, Objects::nonNull),
             expiry(clock)));
     return decoder;
   }

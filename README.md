@@ -131,7 +131,7 @@ curl --silent --show-error --write-out '\n' \
 {"type":"about:blank","title":"Forbidden","status":403,"detail":"The caller's role has no access here","instance":"/api/v1/admin/users","code":"auth.forbidden","requestId":"…"}
 ```
 
-The cardholder takes the password out of the admin's knowledge by changing it, which answers 204. Every token issued in an earlier second stops working, so the cardholder logs in again:
+The cardholder takes the password out of the admin's knowledge by changing it, which answers 204:
 
 <!-- walkthrough -->
 ```sh
@@ -142,21 +142,20 @@ curl --fail-with-body --silent --show-error --request PUT \
   "$BASE_URL/api/v1/me/password"
 ```
 
-The old password no longer logs in, and the service answers 401:
+Every token issued before the change stops working, this one too, so the request that answered 403 now answers 401:
 
 <!-- walkthrough -->
 ```sh
 curl --silent --show-error --write-out '\n' \
-  --header 'Content-Type: application/json' \
-  --data '{"username":"anna","password":"anna-first-password"}' \
-  "$BASE_URL/api/v1/auth/login"
+  --header "Authorization: Bearer $ANNA_TOKEN" \
+  "$BASE_URL/api/v1/admin/users"
 ```
 
 ```json
-{"type":"about:blank","title":"Unauthorized","status":401,"detail":"The username or the password is wrong","instance":"/api/v1/auth/login","code":"auth.invalid_credentials","requestId":"…"}
+{"type":"about:blank","title":"Unauthorized","status":401,"detail":"A valid access token is required","instance":"/api/v1/admin/users","code":"auth.unauthenticated","requestId":"…"}
 ```
 
-The new one does:
+The cardholder logs in again with the new password:
 
 <!-- walkthrough -->
 ```sh

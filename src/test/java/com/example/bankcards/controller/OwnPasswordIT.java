@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.example.bankcards.IntegrationTest;
 import com.example.bankcards.MutableClock;
 import com.example.bankcards.TestKeys;
+import com.example.bankcards.entity.PasswordHash;
 import com.example.bankcards.entity.UserId;
 import com.example.bankcards.entity.Username;
 import com.example.bankcards.repository.UserRepository;
@@ -14,7 +15,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
@@ -68,12 +68,11 @@ class OwnPasswordIT {
     anna = new UserId(UUID.fromString(json.readTree(registered.body()).get("id").asString()));
   }
 
-  // The tokens are a second older than the change, so the change revokes them, the caller's too.
+  // The clock stands still: the change ends even the tokens of its very moment, the caller's too.
   @Test
   void aChangeEndsEveryEarlierTokenAndTheNewPasswordLogsIn() throws Exception {
     String earlier = tokenOf(anna);
     String callers = tokenOf(anna);
-    clock.advance(Duration.ofSeconds(1));
 
     HttpResponse<String> changed = change(callers, CURRENT, NEXT);
 
@@ -91,8 +90,6 @@ class OwnPasswordIT {
 
   @Test
   void aWrongCurrentPasswordChangesNothing() throws Exception {
-    clock.advance(Duration.ofSeconds(1));
-
     assertProblem(change(tokenOf(anna), WRONG, NEXT), 400, "auth.wrong_current_password");
 
     assertThat(users.findById(anna).orElseThrow().passwordChangedAt().value())
@@ -103,7 +100,6 @@ class OwnPasswordIT {
   @Test
   void anAdminChangesTheirOwnPasswordHere() throws Exception {
     String admins = tokenOf(admin);
-    clock.advance(Duration.ofSeconds(1));
 
     assertThat(change(admins, TestKeys.adminPassword().value(), NEXT).statusCode()).isEqualTo(204);
 
@@ -122,14 +118,12 @@ class OwnPasswordIT {
     for (int i = 0; i < 4; i++) {
       assertProblem(change(token, WRONG, NEXT), 400, "auth.wrong_current_password");
     }
-    clock.advance(Duration.ofSeconds(1));
     assertThat(change(token, CURRENT, NEXT).statusCode()).isEqualTo(204);
-    clock.advance(Duration.ofSeconds(1));
 
     HttpResponse<String> refused = change(tokenOf(anna), NEXT, CURRENT);
 
     assertProblem(refused, 429, "auth.too_many_attempts");
-    assertThat(refused.headers().firstValue("Retry-After")).hasValue("898");
+    assertThat(refused.headers().firstValue("Retry-After")).hasValue("900");
     assertThat(events(output, refused))
         .singleElement()
         .satisfies(event -> {
@@ -173,7 +167,8 @@ class OwnPasswordIT {
   }
 
   private String tokenOf(UserId user) {
-    return issuer.issue(user, clock.instant()).value();
+    PasswordHash hash = users.findById(user).orElseThrow().passwordHash();
+    return issuer.issue(user, hash, clock.instant()).value();
   }
 
   private HttpResponse<String> change(String token, String current, String next)

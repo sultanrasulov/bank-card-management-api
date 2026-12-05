@@ -7,14 +7,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -39,8 +37,6 @@ class FlowLogIT {
 
   @LocalServerPort private int port;
 
-  @Autowired private MutableClock clock;
-
   @Test
   void theWalkthroughLeavesNoPasswordAndNoTokenInTheLog(CapturedOutput output) throws Exception {
     String admin = logIn(TestKeys.ADMIN_USERNAME, TestKeys.adminPassword().value());
@@ -54,8 +50,6 @@ class FlowLogIT {
         .isEqualTo(201);
     String anna = logIn("anna", FIRST);
     assertThat(send(anna, "GET", "/api/v1/admin/users", null).statusCode()).isEqualTo(403);
-    // A second later, so the change revokes the token, which a refusal then shows.
-    clock.advance(Duration.ofSeconds(1));
     assertThat(
             send(
                     anna,

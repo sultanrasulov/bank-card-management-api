@@ -12,6 +12,7 @@ import com.example.bankcards.entity.Role;
 import com.example.bankcards.entity.User;
 import com.example.bankcards.repository.UserRepository;
 import com.example.bankcards.security.AttemptThrottle;
+import com.example.bankcards.security.PasswordFingerprint;
 import com.example.bankcards.security.WithSecurityChain;
 import com.example.bankcards.service.UserService;
 import java.io.UnsupportedEncodingException;
@@ -65,6 +66,7 @@ class OwnPasswordControllerTest {
                   .subject(user.id().value().toString())
                   .issuedAt(Builders.NOW.plusSeconds(1))
                   .expiresAt(Builders.NOW.plusSeconds(1801))
+                  .claim(PasswordFingerprint.CLAIM, WithSecurityChain.Fingerprints.of(user))
                   .build());
       given(users.findById(user.id())).willReturn(Optional.of(user));
     }

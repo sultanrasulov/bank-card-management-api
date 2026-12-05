@@ -152,10 +152,8 @@ class AuthorizationWalkIT {
     return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
   }
 
-  // Tokens are issued after the users register, so neither predates its user's password.
   private String token(Role role) {
-    clock.set(Builders.NOW.plusSeconds(60));
     User user = users.save(Builders.aUser().role(role).build());
-    return issuer.issue(user.id(), clock.instant()).value();
+    return issuer.issue(user.id(), user.passwordHash(), clock.instant()).value();
   }
 }

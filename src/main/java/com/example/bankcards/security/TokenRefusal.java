@@ -10,7 +10,7 @@ enum TokenRefusal {
   INVALID,
   /** Valid in every other way, but past its expiry. */
   EXPIRED,
-  /** Issued before its user's password was last set. */
+  /** Issued for a password its user no longer has. */
   REVOKED,
   /** Its user is suspended. */
   SUSPENDED,

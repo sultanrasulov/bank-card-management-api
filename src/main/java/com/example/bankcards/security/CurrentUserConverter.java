@@ -5,8 +5,6 @@ import com.example.bankcards.entity.User;
 import com.example.bankcards.entity.UserId;
 import com.example.bankcards.entity.UserStatus;
 import com.example.bankcards.repository.UserRepository;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -19,17 +17,19 @@ import org.springframework.security.oauth2.jwt.Jwt;
 
 /**
  * Turns a token that passed its checks into the caller, reading the user on every request: the
- * token names only its user, so a change of role, a suspension or a new password applies to the
- * next request.
+ * token names only its user and the fingerprint of its password, so a change of role, a suspension
+ * or a new password applies to the next request.
  */
 final class CurrentUserConverter implements Converter<Jwt, AbstractAuthenticationToken> {
 
   private static final UUID NIL = new UUID(0, 0);
 
   private final UserRepository users;
+  private final PasswordFingerprint fingerprints;
 
-  CurrentUserConverter(UserRepository users) {
+  CurrentUserConverter(UserRepository users, PasswordFingerprint fingerprints) {
     this.users = users;
+    this.fingerprints = fingerprints;
   }
 
   @Override
@@ -42,9 +42,10 @@ final class CurrentUserConverter implements Converter<Jwt, AbstractAuthenticatio
     if (user.status() == UserStatus.SUSPENDED) {
       throw new RefusedTokenException(TokenRefusal.SUSPENDED, id);
     }
-    // A token carries whole seconds; one issued in the second of the change, before it, survives.
-    Instant issuedAt = Objects.requireNonNull(jwt.getIssuedAt(), "a validated token has iat");
-    if (issuedAt.isBefore(user.passwordChangedAt().value().truncatedTo(ChronoUnit.SECONDS))) {
+    String fingerprint =
+        Objects.requireNonNull(
+            jwt.getClaimAsString(PasswordFingerprint.CLAIM), "a validated token has pfp");
+    if (!fingerprints.matches(fingerprint, user.passwordHash())) {
       throw new RefusedTokenException(TokenRefusal.REVOKED, id);
     }
     return authenticated(new CurrentUser(id, user.role()));

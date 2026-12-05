@@ -160,12 +160,13 @@ Requirements delivered: R4, R5, R7, R16 (passwords). R15 grows with the codes of
 
 These failure modes are implied by the spec but not named in it. Each is covered by the tasks named at its end.
 
-1. **The second's boundary.** Revocation compares whole seconds:
-   - a token issued in the second of a password change is accepted;
-   - a token issued a second earlier is refused;
-   - the caller's own token is refused after their own change.
+1. **Revocation to the moment (#180).** Revocation follows the password hash, not the clock:
+   - a token issued at the very moment of a password change, before it, is refused;
+   - a token issued after the change is accepted;
+   - the caller's own token is refused after their own change;
+   - a token without `pfp` is refused as invalid.
 
-   Tasks 1, 8, 9.
+   Tasks 1, 8, 9, 11.
 2. **A password is characters in, bytes out (#171).**
    - 14 characters are refused and 15 pass, in Latin and in Cyrillic.
    - 72 bytes pass and 73 are refused (36 and 37 Cyrillic letters).
@@ -614,7 +615,7 @@ Commit: `docs(readme): walk through login and user management`
   3. the cardholder logs in;
   4. the cardholder gets 403 on `/admin/users`;
   5. the cardholder changes their own password;
-  6. the old password answers 401 and the new one logs in. Revocation counts whole seconds, so on a real clock the old token may share the change's second and live on; the integration tests show it on the test clock.
+  6. the old token answers 401 and the new password logs in.
 - **`SmokeTest`** asserts what the walkthrough only prints.
 - **`make smoke`** begins with `docker compose down -v`.
 - **The IDE command** with the new variables.
@@ -628,7 +629,27 @@ Commit: `docs(readme): walk through login and user management`
 
 ---
 
-### Task 11: Close the phase
+### Task 11: Exact revocation
+Commit: `feat(security): revoke tokens by the password they were issued for`
+
+**Goal:** a password change or reset ends every earlier token to the moment, with no window of a second (#180).
+
+**Scope:**
+- `PasswordFingerprint` in `security`: HMAC-SHA256 of the password hash under a key derived from the signing key, cut to 16 bytes, compared in constant time;
+- `TokenIssuer` writes `pfp`; the decoder requires it; `CurrentUserConverter` compares it with the fingerprint of the current hash instead of comparing `iat` with `passwordChangedAt`;
+- the tests of Review focus 1 without moving the clock; the walkthrough's step 6 back to the old token.
+
+**Rules:** design §5.2, #80, #154, #172, #180.
+
+**Done when (R4, R16):**
+- [ ] A known answer, computed outside the JDK, pins the derived key and the cut.
+- [ ] A token issued at the moment of a change answers 401 and is audited as `revoked`; one issued after it is accepted.
+- [ ] A token without `pfp` is refused as `invalid`, one with another fingerprint as `revoked`.
+- [ ] The walkthrough shows the old token's 401, and `make smoke` passes.
+
+---
+
+### Task 12: Close the phase
 Commit: `docs(design): mark auth and users delivered`
 
 **Scope:**

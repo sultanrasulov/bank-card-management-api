@@ -9,6 +9,7 @@ import com.example.bankcards.RaceGate;
 import com.example.bankcards.StatementRecorder;
 import com.example.bankcards.TestKeys;
 import com.example.bankcards.entity.Card;
+import com.example.bankcards.entity.PasswordHash;
 import com.example.bankcards.entity.Role;
 import com.example.bankcards.entity.User;
 import com.example.bankcards.entity.UserId;
@@ -22,7 +23,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -177,21 +177,29 @@ class AdminUserChangeIT {
     assertThat(recorder.statements()).noneMatch(statement -> statement.contains(LOCK));
   }
 
-  // Revocation compares whole seconds: a token of the second of the reset lives on, an earlier one
-  // does not.
+  // The clock stands still: a reset ends even a token issued at its very moment.
   @Test
   @Tag("R16")
-  void aResetEndsTheTokensIssuedBeforeItsSecond() throws Exception {
+  void aResetEndsEveryEarlierToken() throws Exception {
     UserId bob = register("bob", "ADMIN");
     String earlier = tokenOf(bob);
-    clock.advance(Duration.ofSeconds(1));
-    String sameSecond = tokenOf(bob);
-    clock.advance(Duration.ofMillis(500));
 
     assertThat(setPassword(token, bob, NEW_PASSWORD).statusCode()).isEqualTo(204);
 
     assertProblem(send(earlier, "GET", USERS, null), 401, "auth.unauthenticated");
-    assertThat(send(sameSecond, "GET", USERS, null).statusCode()).isEqualTo(200);
+    assertThat(send(tokenOf(bob), "GET", USERS, null).statusCode()).isEqualTo(200);
+  }
+
+  // Each hash has its own salt, so even the same password set again makes a new one.
+  @Test
+  @Tag("R16")
+  void aResetToTheSamePasswordStillEndsEarlierTokens() throws Exception {
+    UserId bob = register("bob", "ADMIN");
+    String earlier = tokenOf(bob);
+
+    assertThat(setPassword(token, bob, PASSWORD).statusCode()).isEqualTo(204);
+
+    assertProblem(send(earlier, "GET", USERS, null), 401, "auth.unauthenticated");
   }
 
   // A suspension ends the user's tokens at once; an unexpired one works again after reactivation.
@@ -311,7 +319,8 @@ class AdminUserChangeIT {
   }
 
   private String tokenOf(UserId user) {
-    return issuer.issue(user, clock.instant()).value();
+    PasswordHash hash = users.findById(user).orElseThrow().passwordHash();
+    return issuer.issue(user, hash, clock.instant()).value();
   }
 
   private UserId register(String username, String role) throws Exception {

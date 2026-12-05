@@ -1,6 +1,7 @@
 package com.example.bankcards.security;
 
 import com.example.bankcards.entity.Password;
+import com.example.bankcards.entity.PasswordHash;
 import com.example.bankcards.entity.User;
 import com.example.bankcards.entity.UserId;
 import com.example.bankcards.entity.UserStatus;
@@ -88,7 +89,8 @@ public final class Login {
       throw new FailedLoginException(user);
     }
     throttle.succeeded(reserved);
-    AccessToken token = issuer.issue(account.id(), clock.instant());
+    AccessToken token =
+        issuer.issue(account.id(), new PasswordHash(account.hash()), clock.instant());
     SecurityAudit.loginSucceeded(account.id());
     return token;
   }

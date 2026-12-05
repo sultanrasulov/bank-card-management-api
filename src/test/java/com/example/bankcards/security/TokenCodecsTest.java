@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.example.bankcards.Tokens;
+import com.example.bankcards.entity.PasswordHash;
 import com.example.bankcards.entity.UserId;
 import java.time.Clock;
 import java.time.Duration;
@@ -30,30 +31,34 @@ class TokenCodecsTest {
   private static final byte[] KEY = filled(32, 7);
   private static final Instant ISSUED = Instant.parse("2026-12-04T10:00:00Z");
   private static final String SUBJECT = UUID.randomUUID().toString();
+  private static final PasswordHash HASH = new PasswordHash("{bcrypt}$2a$12$hash-of-a-password");
 
+  private final PasswordFingerprint fingerprints = new PasswordFingerprint(KEY);
   private final TokenIssuer issuer =
-      new TokenIssuer(TokenCodecs.encoder(KEY), new TokenSettings(Duration.ofMinutes(30)));
+      new TokenIssuer(
+          TokenCodecs.encoder(KEY), new TokenSettings(Duration.ofMinutes(30)), fingerprints);
 
   @Test
   void anIssuedTokenNamesItsUserAndLivesForItsLifetime() {
     UserId user = new UserId(UUID.randomUUID());
 
-    AccessToken token = issuer.issue(user, ISSUED.plusMillis(700));
+    AccessToken token = issuer.issue(user, HASH, ISSUED.plusMillis(700));
 
     assertThat(token.expiresIn()).isEqualTo(Duration.ofMinutes(30));
     Jwt jwt = decoderAt(ISSUED.plusSeconds(1799)).decode(token.value());
     assertThat(jwt.getHeaders()).containsEntry("alg", "HS256").containsEntry("typ", "JWT");
-    assertThat(jwt.getClaims()).containsOnlyKeys("iss", "sub", "iat", "exp");
+    assertThat(jwt.getClaims()).containsOnlyKeys("iss", "sub", "iat", "exp", "pfp");
     assertThat(jwt.getSubject()).isEqualTo(user.value().toString());
     assertThat(jwt.getClaimAsString("iss")).isEqualTo(Tokens.ISSUER);
     assertThat(jwt.getIssuedAt()).isEqualTo(ISSUED);
     assertThat(jwt.getExpiresAt()).isEqualTo(ISSUED.plusSeconds(1800));
+    assertThat(jwt.getClaimAsString("pfp")).isEqualTo(fingerprints.of(HASH));
   }
 
   // A token is refused from the moment of its expiry on, and there is no clock skew.
   @Test
   void aTokenAtItsExpiryIsRefusedAsExpired() {
-    String token = issuer.issue(new UserId(UUID.randomUUID()), ISSUED).value();
+    String token = issuer.issue(new UserId(UUID.randomUUID()), HASH, ISSUED).value();
 
     assertThat(refusalAt(ISSUED.plusSeconds(1800), token)).isEqualTo(TokenRefusal.EXPIRED);
   }
@@ -77,6 +82,7 @@ class TokenCodecsTest {
         "another issuer",
         "no iat",
         "no exp",
+        "no pfp",
         "nbf ahead",
         "not a token"
       })
@@ -123,6 +129,12 @@ class TokenCodecsTest {
               MacAlgorithm.HS256,
               noHeaderChange,
               claims -> claims.claims(c -> c.remove("exp")));
+      case "no pfp" ->
+          signed(
+              KEY,
+              MacAlgorithm.HS256,
+              noHeaderChange,
+              claims -> claims.claims(c -> c.remove("pfp")));
       case "nbf ahead" ->
           signed(
               KEY,
