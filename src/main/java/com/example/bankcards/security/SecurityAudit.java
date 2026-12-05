@@ -62,4 +62,13 @@ final class SecurityAudit {
     }
     event.log("A login failed");
   }
+
+  // Before any user is read, so the event names only the address, which the MDC holds.
+  static void loginThrottled(String reason) {
+    audit
+        .atInfo()
+        .addKeyValue("event.action", "login.throttled")
+        .addKeyValue("event.reason", reason)
+        .log("A login was throttled");
+  }
 }

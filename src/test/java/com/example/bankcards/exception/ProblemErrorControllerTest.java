@@ -30,6 +30,7 @@ class ProblemErrorControllerTest {
     "406, request.not_acceptable",
     "413, request.too_large",
     "415, request.unsupported_media_type",
+    "429, auth.too_many_attempts",
     "500, internal",
     "503, internal",
     "418, internal"

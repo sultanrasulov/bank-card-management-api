@@ -170,6 +170,7 @@ components:
           x-extensible-enum:
           - auth.forbidden
           - auth.invalid_credentials
+          - auth.too_many_attempts
           - auth.unauthenticated
           - card.balance_limit_exceeded
           - card.expiry_date_in_past

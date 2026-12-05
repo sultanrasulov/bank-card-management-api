@@ -37,10 +37,8 @@ class CardKeysTest {
       new ApplicationContextRunner()
           .withUserConfiguration(SettingsConfiguration.class, CardConfiguration.class)
           .withPropertyValues(
-              "bank.time-zone=Europe/Moscow",
-              "bank.token.signing-key=" + BindingErrors.key(3),
-              "bank.token.ttl=30m",
-              "bank.password.bcrypt-cost=12");
+              "bank.time-zone=Europe/Moscow", "bank.token.signing-key=" + BindingErrors.key(3))
+          .withPropertyValues(BindingErrors.defaults());
 
   @Test
   void theCipherAndTheHashAreBuiltFromTheirKeys() {

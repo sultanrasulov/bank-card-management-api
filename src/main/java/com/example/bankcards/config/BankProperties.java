@@ -20,6 +20,7 @@ import org.springframework.validation.annotation.Validated;
  * @param card the settings of card numbers
  * @param token the settings of access tokens
  * @param password the settings of password hashing
+ * @param throttle the limits of failed logins
  */
 @ConfigurationProperties("bank")
 @Validated
@@ -28,7 +29,8 @@ record BankProperties(
     @NotNull ZoneId timeZone,
     @Valid @DefaultValue Card card,
     @Valid @DefaultValue Token token,
-    @Valid @DefaultValue Passwords password) {
+    @Valid @DefaultValue Passwords password,
+    @Valid @DefaultValue Throttle throttle) {
 
   /**
    * The keys that protect a card number. Created even when no property under {@code bank.card} is
@@ -58,4 +60,18 @@ record BankProperties(
    *     to whoever guesses a stolen hash
    */
   record Passwords(@Min(4) @Max(31) int bcryptCost) {}
+
+  /**
+   * How many attempts guessing gets, and how much the throttle remembers.
+   *
+   * @param pairLimit the attempts of one username from one address within the window
+   * @param addressLimit the attempts of one address, across usernames, within the window
+   * @param window how long an attempt counts
+   * @param maxEntries the keys the throttle remembers at most; one login takes two
+   */
+  record Throttle(
+      @Min(1) int pairLimit,
+      @Min(1) int addressLimit,
+      @NotNull @DurationMin(seconds = 1) Duration window,
+      @Min(2) int maxEntries) {}
 }

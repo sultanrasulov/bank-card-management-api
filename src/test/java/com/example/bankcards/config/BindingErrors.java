@@ -3,6 +3,7 @@ package com.example.bankcards.config;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.stream.Stream;
 import org.springframework.boot.context.properties.bind.validation.BindValidationException;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.validation.FieldError;
@@ -37,12 +38,24 @@ final class BindingErrors {
 
   /** The valid settings every start needs, but for those a test sets itself. */
   static String[] validKeys() {
+    return Stream.concat(
+            Stream.of(
+                "bank.card.encryption-key=" + key(1),
+                "bank.card.hash-key=" + key(2),
+                "bank.token.signing-key=" + key(3)),
+            Arrays.stream(defaults()))
+        .toArray(String[]::new);
+  }
+
+  /** The settings application.yml gives a value, which a runner without it must set. */
+  static String[] defaults() {
     return new String[] {
-      "bank.card.encryption-key=" + key(1),
-      "bank.card.hash-key=" + key(2),
-      "bank.token.signing-key=" + key(3),
       "bank.token.ttl=30m",
-      "bank.password.bcrypt-cost=12"
+      "bank.password.bcrypt-cost=12",
+      "bank.throttle.pair-limit=5",
+      "bank.throttle.address-limit=50",
+      "bank.throttle.window=15m",
+      "bank.throttle.max-entries=10000"
     };
   }
 }

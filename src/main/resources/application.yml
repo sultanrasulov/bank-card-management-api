@@ -124,6 +124,12 @@ bank:
     ttl: 30m
   password:
     bcrypt-cost: 12
+  throttle:
+    pair-limit: 5
+    address-limit: 50
+    window: 15m
+    # One login takes two keys; a key holds at most a limit of instants.
+    max-entries: 10000
 
 ---
 # A developer at a terminal reads plain text, with the request's context on every line and, after

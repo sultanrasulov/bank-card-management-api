@@ -33,6 +33,10 @@ public enum ErrorCode {
   AUTH_UNAUTHENTICATED(
       "auth.unauthenticated", HttpStatus.UNAUTHORIZED, "A valid access token is required"),
   AUTH_FORBIDDEN("auth.forbidden", HttpStatus.FORBIDDEN, "The caller's role has no access here"),
+  AUTH_TOO_MANY_ATTEMPTS(
+      "auth.too_many_attempts",
+      HttpStatus.TOO_MANY_REQUESTS,
+      "Too many attempts; try again after the seconds in Retry-After"),
   INTERNAL("internal", HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
 
   // The code that answers a status when nothing more is known about the error, as on the
@@ -46,7 +50,8 @@ public enum ErrorCode {
           405, REQUEST_METHOD_NOT_ALLOWED,
           406, REQUEST_NOT_ACCEPTABLE,
           413, REQUEST_TOO_LARGE,
-          415, REQUEST_UNSUPPORTED_MEDIA_TYPE);
+          415, REQUEST_UNSUPPORTED_MEDIA_TYPE,
+          429, AUTH_TOO_MANY_ATTEMPTS);
 
   private final String code;
   private final HttpStatus status;

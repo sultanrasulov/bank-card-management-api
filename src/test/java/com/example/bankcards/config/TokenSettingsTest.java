@@ -26,9 +26,8 @@ class TokenSettingsTest {
           .withPropertyValues(
               "bank.time-zone=Europe/Moscow",
               "bank.card.encryption-key=" + ENCRYPTION_KEY,
-              "bank.card.hash-key=" + HASH_KEY,
-              "bank.token.ttl=30m",
-              "bank.password.bcrypt-cost=12");
+              "bank.card.hash-key=" + HASH_KEY)
+          .withPropertyValues(BindingErrors.defaults());
 
   @Test
   void aMissingSigningKeyIsNamedOnce() {

@@ -15,10 +15,16 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -38,17 +44,23 @@ class LoginTest {
   private static final Password RIGHT = new Password("the-right-password-of-a-user");
   private static final Password WRONG = new Password("a-wrong-password-of-a-user");
   private static final byte[] KEY = new byte[32];
+  private static final String ADDRESS = "192.0.2.1";
 
   static {
     Arrays.fill(KEY, (byte) 5);
   }
 
   private final CountingEncoder encoder = new CountingEncoder();
-  private final Map<Username, User> users = new HashMap<>();
+  private final Map<Username, User> users = new ConcurrentHashMap<>();
+  private final AttemptThrottle throttle =
+      new AttemptThrottle(
+          new ThrottleSettings(5, 50, Duration.ofMinutes(15), 10_000),
+          Clock.fixed(NOW, ZoneOffset.UTC));
   private final Login login =
       new Login(
           username -> Optional.ofNullable(users.get(username)),
           encoder,
+          throttle,
           new TokenIssuer(TokenCodecs.encoder(KEY), new TokenSettings(Duration.ofMinutes(30))),
           Clock.fixed(NOW, ZoneOffset.UTC));
 
@@ -56,7 +68,7 @@ class LoginTest {
   void theRightPasswordGivesATokenForItsUser() {
     User user = stored(Builders.aUser().username("anna").password(RIGHT, encoder).build());
 
-    AccessToken token = login.logIn(new Username("Anna"), RIGHT);
+    AccessToken token = login.logIn(new Username("Anna"), RIGHT, ADDRESS);
 
     Jwt jwt = TokenCodecs.decoder(KEY, Clock.fixed(NOW, ZoneOffset.UTC)).decode(token.value());
     assertThat(jwt.getSubject()).isEqualTo(user.id().value().toString());
@@ -66,7 +78,7 @@ class LoginTest {
 
   @Test
   void anUnknownUsernameIsCheckedOnceAgainstTheDummyHash() {
-    Throwable failure = catchThrowable(() -> login.logIn(new Username("nobody"), RIGHT));
+    Throwable failure = catchThrowable(() -> login.logIn(new Username("nobody"), RIGHT, ADDRESS));
 
     assertThat(failure).isInstanceOf(BadCredentialsException.class);
     assertThat(encoder.encoded).hasSize(1);
@@ -77,7 +89,7 @@ class LoginTest {
   void aWrongPasswordIsCheckedOnce() {
     User user = stored(Builders.aUser().password(RIGHT, encoder).build());
 
-    Throwable failure = catchThrowable(() -> login.logIn(user.username(), WRONG));
+    Throwable failure = catchThrowable(() -> login.logIn(user.username(), WRONG, ADDRESS));
 
     assertThat(failure).isInstanceOf(BadCredentialsException.class);
     assertThat(encoder.checked).containsExactly(user.passwordHash().value());
@@ -91,7 +103,7 @@ class LoginTest {
     user.suspend();
     stored(user);
 
-    Throwable failure = catchThrowable(() -> login.logIn(user.username(), RIGHT));
+    Throwable failure = catchThrowable(() -> login.logIn(user.username(), RIGHT, ADDRESS));
 
     assertThat(failure).isInstanceOf(BadCredentialsException.class);
     assertThat(encoder.checked).containsExactly(user.passwordHash().value());
@@ -106,9 +118,9 @@ class LoginTest {
 
     List<Throwable> failures =
         List.of(
-            catchThrowable(() -> login.logIn(new Username("nobody"), RIGHT)),
-            catchThrowable(() -> login.logIn(known.username(), WRONG)),
-            catchThrowable(() -> login.logIn(suspended.username(), RIGHT)));
+            catchThrowable(() -> login.logIn(new Username("nobody"), RIGHT, ADDRESS)),
+            catchThrowable(() -> login.logIn(known.username(), WRONG, ADDRESS)),
+            catchThrowable(() -> login.logIn(suspended.username(), RIGHT, ADDRESS)));
 
     Throwable first = failures.getFirst();
     assertThat(failures)
@@ -126,12 +138,93 @@ class LoginTest {
               throw down;
             },
             encoder,
+            throttle,
             new TokenIssuer(TokenCodecs.encoder(KEY), new TokenSettings(Duration.ofMinutes(30))),
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     assertThatExceptionOfType(DataAccessResourceFailureException.class)
-        .isThrownBy(() -> failing.logIn(new Username("anna"), RIGHT))
+        .isThrownBy(() -> failing.logIn(new Username("anna"), RIGHT, ADDRESS))
         .isSameAs(down);
+  }
+
+  // The throttle refuses before the password, so a refused attempt costs no hash.
+  @Test
+  void theSixthFailureOfAPairIsRefusedWithoutAPasswordCheck() {
+    User user = stored(Builders.aUser().password(RIGHT, encoder).build());
+    for (int i = 0; i < 5; i++) {
+      assertThat(catchThrowable(() -> login.logIn(user.username(), WRONG, ADDRESS)))
+          .isInstanceOf(BadCredentialsException.class);
+    }
+
+    assertThatExceptionOfType(TooManyAttemptsException.class)
+        .isThrownBy(() -> login.logIn(user.username(), RIGHT, ADDRESS));
+    assertThat(encoder.checked).hasSize(5);
+  }
+
+  @Test
+  void aSuccessResetsThePair() {
+    User user = stored(Builders.aUser().password(RIGHT, encoder).build());
+    for (int i = 0; i < 4; i++) {
+      assertThat(catchThrowable(() -> login.logIn(user.username(), WRONG, ADDRESS)))
+          .isInstanceOf(BadCredentialsException.class);
+    }
+    login.logIn(user.username(), RIGHT, ADDRESS);
+
+    for (int i = 0; i < 5; i++) {
+      assertThat(catchThrowable(() -> login.logIn(user.username(), WRONG, ADDRESS)))
+          .isInstanceOf(BadCredentialsException.class);
+    }
+  }
+
+  @Test
+  void twentyParallelWrongAttemptsCheckNoMoreThanFivePasswords() throws Exception {
+    User user = stored(Builders.aUser().password(RIGHT, encoder).build());
+    int before = encoder.checked.size();
+    int threads = 20;
+    CyclicBarrier start = new CyclicBarrier(threads);
+    List<Future<Throwable>> outcomes = new ArrayList<>();
+    try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+      for (int i = 0; i < threads; i++) {
+        outcomes.add(
+            pool.submit(() -> {
+              start.await();
+              return catchThrowable(() -> login.logIn(user.username(), WRONG, ADDRESS));
+            }));
+      }
+    }
+
+    List<Throwable> failures = new ArrayList<>();
+    for (Future<Throwable> outcome : outcomes) {
+      failures.add(outcome.get());
+    }
+    assertThat(failures).filteredOn(BadCredentialsException.class::isInstance).hasSize(5);
+    assertThat(failures).filteredOn(TooManyAttemptsException.class::isInstance).hasSize(15);
+    assertThat(encoder.checked).hasSize(before + 5);
+  }
+
+  // A fault checked no password: a user who retries through an outage is not refused after it.
+  @Test
+  void aFaultOfTheServiceSpendsNoAttempt() {
+    User user = Builders.aUser().password(RIGHT, encoder).build();
+    AtomicInteger faults = new AtomicInteger(5);
+    Login flaky =
+        new Login(
+            username -> {
+              if (faults.getAndDecrement() > 0) {
+                throw new DataAccessResourceFailureException("down");
+              }
+              return Optional.of(user);
+            },
+            encoder,
+            throttle,
+            new TokenIssuer(TokenCodecs.encoder(KEY), new TokenSettings(Duration.ofMinutes(30))),
+            Clock.fixed(NOW, ZoneOffset.UTC));
+    for (int i = 0; i < 5; i++) {
+      assertThat(catchThrowable(() -> flaky.logIn(user.username(), RIGHT, ADDRESS)))
+          .isInstanceOf(DataAccessResourceFailureException.class);
+    }
+
+    assertThat(flaky.logIn(user.username(), RIGHT, ADDRESS).value()).isNotBlank();
   }
 
   private User stored(User user) {
@@ -143,8 +236,9 @@ class LoginTest {
   private static final class CountingEncoder implements PasswordEncoder {
 
     private final PasswordEncoder delegate = PasswordEncoders.bcrypt(4);
-    private final List<String> encoded = new ArrayList<>();
-    private final List<String> checked = new ArrayList<>();
+    // Parallel logins write to them.
+    private final List<String> encoded = Collections.synchronizedList(new ArrayList<>());
+    private final List<String> checked = Collections.synchronizedList(new ArrayList<>());
 
     @Override
     public @Nullable String encode(@Nullable CharSequence rawPassword) {

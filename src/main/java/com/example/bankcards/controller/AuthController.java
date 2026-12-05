@@ -8,6 +8,7 @@ import com.example.bankcards.security.AccessToken;
 import com.example.bankcards.security.Login;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,9 +34,14 @@ public final class AuthController {
               + " username and a suspended user get one answer. Requirements: R4.")
   @SecurityRequirements
   @PostMapping("/login")
-  public TokenResponse logIn(@Valid @RequestBody LoginRequest request) {
+  public TokenResponse logIn(
+      @Valid @RequestBody LoginRequest request, HttpServletRequest servletRequest) {
+    // The socket's address: a forwarded header is not trusted.
     AccessToken token =
-        login.logIn(new Username(request.username()), new Password(request.password()));
+        login.logIn(
+            new Username(request.username()),
+            new Password(request.password()),
+            servletRequest.getRemoteAddr());
     return TokenResponse.bearer(token.value(), token.expiresIn().toSeconds());
   }
 }

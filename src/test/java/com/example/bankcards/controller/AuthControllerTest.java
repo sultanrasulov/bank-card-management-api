@@ -45,7 +45,7 @@ class AuthControllerTest {
 
   @Test
   void aValidLoginAnswersTheToken() {
-    given(login.logIn(new Username("anna"), new Password(PASSWORD)))
+    given(login.logIn(new Username("anna"), new Password(PASSWORD), "127.0.0.1"))
         .willReturn(new AccessToken("the-token", Duration.ofMinutes(30)));
 
     MvcTestResult result = post("{\"username\":\"Anna\",\"password\":\"" + PASSWORD + "\"}");
@@ -60,7 +60,7 @@ class AuthControllerTest {
 
   @Test
   void aRefusedLoginIsChallenged() {
-    given(login.logIn(any(), any())).willThrow(new BadCredentialsException("refused"));
+    given(login.logIn(any(), any(), any())).willThrow(new BadCredentialsException("refused"));
 
     MvcTestResult result = post("{\"username\":\"anna\",\"password\":\"" + PASSWORD + "\"}");
 

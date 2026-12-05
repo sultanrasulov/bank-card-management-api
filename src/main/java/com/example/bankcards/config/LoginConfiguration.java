@@ -1,6 +1,7 @@
 package com.example.bankcards.config;
 
 import com.example.bankcards.repository.UserRepository;
+import com.example.bankcards.security.AttemptThrottle;
 import com.example.bankcards.security.Login;
 import com.example.bankcards.security.TokenIssuer;
 import java.time.Clock;
@@ -16,7 +17,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 class LoginConfiguration {
 
   @Bean
-  Login login(UserRepository users, PasswordEncoder encoder, TokenIssuer issuer, Clock clock) {
-    return new Login(users::findByUsername, encoder, issuer, clock);
+  Login login(
+      UserRepository users,
+      PasswordEncoder encoder,
+      AttemptThrottle throttle,
+      TokenIssuer issuer,
+      Clock clock) {
+    return new Login(users::findByUsername, encoder, throttle, issuer, clock);
   }
 }

@@ -1,5 +1,6 @@
 package com.example.bankcards;
 
+import com.example.bankcards.security.AttemptThrottle;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.extension.AfterEachCallback;
@@ -24,6 +25,7 @@ final class ResetExtension implements AfterEachCallback {
     } finally {
       truncateEveryTable(jdbc);
       context.getBean(MutableClock.class).reset();
+      context.getBean(AttemptThrottle.class).clear();
       context.getBean(StatementRecorder.class).clear();
     }
   }
