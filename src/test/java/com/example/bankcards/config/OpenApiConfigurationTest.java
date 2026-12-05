@@ -11,6 +11,7 @@ import io.swagger.v3.oas.models.media.ArraySchema;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.StringSchema;
 import io.swagger.v3.oas.models.parameters.QueryParameter;
+import java.util.LinkedHashSet;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,33 @@ import org.junit.jupiter.api.Test;
 /** The rules the specification follows beyond what springdoc writes by itself. */
 @Tag("R19")
 class OpenApiConfigurationTest {
+
+  // springdoc reads @Nullable on a parameter as a null value, which a query string cannot carry.
+  @Test
+  void aParameterIsAbsentOrGivenButNeverNull() {
+    StringSchema role = new StringSchema();
+    role.setTypes(new LinkedHashSet<>(List.of("string", "null")));
+    ArraySchema sort = new ArraySchema();
+    sort.setTypes(new LinkedHashSet<>(List.of("array", "null")));
+    OpenAPI openApi =
+        new OpenAPI()
+            .paths(
+                new Paths()
+                    .addPathItem(
+                        "/api/v1/admin/users",
+                        new PathItem()
+                            .get(
+                                new Operation()
+                                    .addParametersItem(
+                                        new QueryParameter().name("role").schema(role))
+                                    .addParametersItem(
+                                        new QueryParameter().name("sort").schema(sort)))));
+
+    new OpenApiConfiguration().parametersAreNeverNull().customise(openApi);
+
+    assertThat(role.getTypes()).containsExactly("string");
+    assertThat(sort.getTypes()).containsExactly("array");
+  }
 
   @Test
   void theStatusOfAUserIsAnExtensibleEnumAsAPropertyAndAsAParameter() {

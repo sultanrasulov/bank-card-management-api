@@ -6,9 +6,11 @@ import com.example.bankcards.entity.Username;
 import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 
-public interface UserRepository extends JpaRepository<User, UserId> {
+public interface UserRepository
+    extends JpaRepository<User, UserId>, JpaSpecificationExecutor<User> {
 
   /**
    * The user as the owner of an aggregate it creates: its version grows at commit even though none

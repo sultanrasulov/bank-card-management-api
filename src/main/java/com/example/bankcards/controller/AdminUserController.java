@@ -1,6 +1,9 @@
 package com.example.bankcards.controller;
 
+import com.example.bankcards.dto.PageMapper;
+import com.example.bankcards.dto.PageResponse;
 import com.example.bankcards.dto.RegisterUserRequest;
+import com.example.bankcards.dto.UserListRequest;
 import com.example.bankcards.dto.UserMapper;
 import com.example.bankcards.dto.UserResponse;
 import com.example.bankcards.dto.ValidIdentifier;
@@ -16,8 +19,10 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.UUID;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -60,6 +65,25 @@ public final class AdminUserController {
     // A path, not an absolute URI: an absolute one would repeat the Host header the client sent.
     return ResponseEntity.created(URI.create(USERS + "/" + user.id().value()))
         .body(UserMapper.toResponse(user));
+  }
+
+  /** A page of users. */
+  @Operation(
+      summary = "List users",
+      description =
+          "Users, filtered by role, status and the start of their name, and paged."
+              + " Requirements: R7, R14.")
+  @GetMapping
+  public PageResponse<UserResponse> listUsers(
+      @Valid @ModelAttribute @ParameterObject UserListRequest request) {
+    String username = request.username();
+    return PageMapper.toResponse(
+        users.users(
+            request.role(),
+            request.status(),
+            username == null ? null : new Username.Prefix(username),
+            request.pageRequest()),
+        UserMapper::toResponse);
   }
 
   /** One user. */

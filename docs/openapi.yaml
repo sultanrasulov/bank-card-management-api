@@ -17,6 +17,86 @@ tags:
   name: admin
 paths:
   /api/v1/admin/users:
+    get:
+      description: "Users, filtered by role, status and the start of their name, and\
+        \ paged. Requirements: R7, R14."
+      operationId: listUsers
+      parameters:
+      - description: Only users of this role
+        in: query
+        name: role
+        required: false
+        schema:
+          type: string
+          enum:
+          - ADMIN
+          - USER
+      - description: Only users in this status
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          x-extensible-enum:
+          - ACTIVE
+          - SUSPENDED
+      - description: "Only users whose name starts with this text, in any case"
+        example: an
+        in: query
+        name: username
+        required: false
+        schema:
+          type: string
+      - description: "The page's number, from 0 to 21474836; 0 by default"
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+          maximum: 21474836
+          minimum: 0
+      - description: The most users a page holds; 20 by default
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+          maximum: 100
+          minimum: 1
+      - description: "username or registeredAt, each optionally followed by asc or\
+          \ desc; repeatable. By username ascending unless given; ties are ordered\
+          \ by identifier"
+        example: "registeredAt,desc"
+        in: query
+        name: sort
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageResponseUserResponse"
+          description: OK
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      summary: List users
+      tags:
+      - admin
     post:
       description: "Registers an active user with a role and a first password, which\
         \ the admin knows until the user changes it. Requirements: R7."
@@ -236,6 +316,38 @@ components:
       required:
       - password
       - username
+    PageMetadataResponse:
+      type: object
+      properties:
+        number:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+      required:
+      - number
+      - size
+      - totalElements
+      - totalPages
+    PageResponseUserResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserResponse"
+        page:
+          $ref: "#/components/schemas/PageMetadataResponse"
+      required:
+      - content
+      - page
     Problem:
       type: object
       description: "An error, as RFC 9457 defines it"
@@ -281,6 +393,7 @@ components:
                 type: string
                 description: The code of the broken rule
                 x-extensible-enum:
+                - field.out_of_range
                 - field.required
                 - identifier.invalid
                 - money.invalid

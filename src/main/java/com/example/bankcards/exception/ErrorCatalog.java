@@ -16,6 +16,7 @@ public final class ErrorCatalog {
   private static final Set<String> FIELD =
       Set.of(
           ErrorCode.FIELD_REQUIRED.code(),
+          ErrorCode.FIELD_OUT_OF_RANGE.code(),
           DomainCode.IDENTIFIER_INVALID.code(),
           DomainCode.MONEY_INVALID.code(),
           DomainCode.PASSWORD_INVALID.code(),

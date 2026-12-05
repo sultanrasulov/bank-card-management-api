@@ -27,6 +27,7 @@ import org.springframework.security.authentication.InsufficientAuthenticationExc
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.validation.BeanPropertyBindingResult;
+import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -105,6 +106,26 @@ class ApiExceptionHandlerTest {
             handler.handleException(
                 exception, new ServletWebRequest(request, new MockHttpServletResponse())))
         .withMessageContaining("loginRequest");
+  }
+
+  // A query parameter that cannot be read as its type, such as page=abc, is no broken rule of a
+  // value but a value of the wrong type, as a JSON number for an amount is.
+  @Test
+  void aValueOfTheWrongTypeIsMalformed() throws Exception {
+    BeanPropertyBindingResult result = new BeanPropertyBindingResult(new Object(), "listRequest");
+    result.addError(
+        new FieldError(
+            "listRequest", "page", "abc", true, new String[] {"typeMismatch"}, null, null));
+    MethodArgumentNotValidException exception =
+        new MethodArgumentNotValidException(
+            new MethodParameter(String.class.getMethod("valueOf", Object.class), 0), result);
+
+    ResponseEntity<Object> response =
+        handler.handleException(
+            exception, new ServletWebRequest(request, new MockHttpServletResponse()));
+
+    ProblemDetail problem = problem(response, 400, "request.malformed");
+    assertThat(problem.getProperties()).doesNotContainKey("errors");
   }
 
   @Test

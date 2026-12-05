@@ -19,7 +19,9 @@ import io.swagger.v3.oas.models.servers.Server;
 import io.swagger.v3.oas.models.tags.Tag;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -96,6 +98,31 @@ class OpenApiConfiguration {
                 if (parameter.getSchema() != null) {
                   openUserStatus(parameter.getSchema());
                 }
+              }
+            }
+          }
+        }
+      }
+    };
+  }
+
+  // A parameter is given or absent; springdoc reads @Nullable as a null value, which a query
+  // string cannot carry, so a generated client would offer to send one.
+  @Bean
+  OpenApiCustomizer parametersAreNeverNull() {
+    return openApi -> {
+      if (openApi.getPaths() == null) {
+        return;
+      }
+      for (PathItem path : openApi.getPaths().values()) {
+        for (Operation operation : path.readOperations()) {
+          if (operation.getParameters() != null) {
+            for (Parameter parameter : operation.getParameters()) {
+              Schema<?> schema = parameter.getSchema();
+              if (schema != null && schema.getTypes() != null) {
+                Set<String> types = new LinkedHashSet<>(schema.getTypes());
+                types.remove("null");
+                schema.setTypes(types);
               }
             }
           }

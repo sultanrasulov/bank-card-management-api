@@ -3,6 +3,7 @@ package com.example.bankcards.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
@@ -31,8 +32,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -126,6 +132,28 @@ class UserServiceTest {
         .isThrownBy(() -> service.user(unknown))
         .extracting(DomainException::code)
         .isEqualTo(DomainCode.USER_NOT_FOUND);
+  }
+
+  @Test
+  void aPageOfUsersIsReadWithEveryFilterGiven() {
+    User anna = Builders.aUser().build();
+    PageRequest pageable = PageRequest.of(0, 20);
+    given(users.findAll(ArgumentMatchers.<Specification<User>>any(), eq(pageable)))
+        .willReturn(new PageImpl<>(List.of(anna), pageable, 1));
+
+    Page<User> page =
+        service.users(Role.USER, UserStatus.ACTIVE, new Username.Prefix("an"), pageable);
+
+    assertThat(page.getContent()).containsExactly(anna);
+  }
+
+  @Test
+  void aPageOfUsersIsReadWithoutFilters() {
+    PageRequest pageable = PageRequest.of(1, 5);
+    given(users.findAll(ArgumentMatchers.<Specification<User>>any(), eq(pageable)))
+        .willReturn(Page.empty(pageable));
+
+    assertThat(service.users(null, null, null, pageable)).isEmpty();
   }
 
   @Test

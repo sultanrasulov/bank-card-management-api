@@ -73,4 +73,50 @@ class UsernameTest {
   void nullIsRefused() {
     assertThatNullPointerException().isThrownBy(() -> new Username(null));
   }
+
+  // A filter of the list of users: the start of a name, read as names are.
+  @ParameterizedTest
+  @ValueSource(strings = {"a", "A", "a_b", "first.", "-"})
+  void aPrefixIsOneToFiftyCharactersOfTheAlphabetInLowerCase(String text) {
+    assertThat(new Username.Prefix(text).value()).isEqualTo(text.toLowerCase(Locale.ROOT));
+  }
+
+  @Test
+  void aPrefixMayBeAsLongAsAName() {
+    assertThat(new Username.Prefix("a".repeat(50)).value()).hasSize(50);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "\u00e4", "a%", "a\\", "a b"})
+  void aPrefixOutsideTheAlphabetIsInvalid(String text) {
+    assertThatExceptionOfType(DomainException.class)
+        .isThrownBy(() -> new Username.Prefix(text))
+        .extracting(DomainException::code)
+        .isEqualTo(DomainCode.USERNAME_INVALID);
+  }
+
+  @Test
+  void aPrefixLongerThanAnyNameIsInvalid() {
+    assertThatExceptionOfType(DomainException.class)
+        .isThrownBy(() -> new Username.Prefix("a".repeat(51)));
+  }
+
+  @Test
+  void aPrefixIsLoweredTheSameUnderATurkishDefaultLocale() {
+    Locale before = Locale.getDefault();
+    try {
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+
+      assertThat(new Username.Prefix("TI").value()).isEqualTo("ti");
+    } finally {
+      Locale.setDefault(before);
+    }
+  }
+
+  // On purpose: a value object never accepts null, whoever passes it.
+  @SuppressWarnings("NullAway")
+  @Test
+  void aPrefixIsNeverNull() {
+    assertThatNullPointerException().isThrownBy(() -> new Username.Prefix(null));
+  }
 }

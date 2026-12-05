@@ -19,4 +19,21 @@ public record Username(String value) {
       throw new DomainException(DomainCode.USERNAME_INVALID);
     }
   }
+
+  /**
+   * The start of a name, as the list of users is filtered by: one to fifty characters of a name's
+   * alphabet, lowered as a name is, so {@code A} finds {@code admin}.
+   */
+  public record Prefix(String value) {
+
+    private static final Pattern RULE = Pattern.compile("[a-z0-9._-]{1,50}");
+
+    public Prefix {
+      Objects.requireNonNull(value, "value");
+      value = value.toLowerCase(Locale.ROOT);
+      if (!RULE.matcher(value).matches()) {
+        throw new DomainException(DomainCode.USERNAME_INVALID);
+      }
+    }
+  }
 }

@@ -116,6 +116,12 @@ final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
       throw new IllegalStateException(
           "A constraint of " + exception.getObjectName() + " names no field");
     }
+    // A value that cannot be read as its type, such as page=abc, breaks no rule: it is unreadable.
+    if (exception.getBindingResult().getFieldErrors().stream()
+        .anyMatch(FieldError::isBindingFailure)) {
+      return answer(
+          ErrorCode.REQUEST_MALFORMED, exception, servlet.getRequest(), HttpHeaders.EMPTY);
+    }
     List<FieldProblem> errors =
         exception.getBindingResult().getFieldErrors().stream()
             .map(ApiExceptionHandler::fieldProblem)

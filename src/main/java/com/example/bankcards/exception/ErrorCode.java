@@ -13,6 +13,8 @@ public enum ErrorCode {
   REQUEST_INVALID(
       "request.invalid", HttpStatus.BAD_REQUEST, "The request has values that break their rules"),
   FIELD_REQUIRED("field.required", HttpStatus.BAD_REQUEST, "is required"),
+  FIELD_OUT_OF_RANGE(
+      "field.out_of_range", HttpStatus.BAD_REQUEST, "is outside the values the list accepts"),
   REQUEST_NOT_FOUND("request.not_found", HttpStatus.NOT_FOUND, "No endpoint has this path"),
   REQUEST_METHOD_NOT_ALLOWED(
       "request.method_not_allowed",

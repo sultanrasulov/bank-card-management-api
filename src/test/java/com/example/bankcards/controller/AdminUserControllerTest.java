@@ -10,11 +10,13 @@ import com.example.bankcards.entity.Password;
 import com.example.bankcards.entity.Role;
 import com.example.bankcards.entity.User;
 import com.example.bankcards.entity.UserId;
+import com.example.bankcards.entity.UserStatus;
 import com.example.bankcards.entity.Username;
 import com.example.bankcards.repository.UserRepository;
 import com.example.bankcards.security.WithSecurityChain;
 import com.example.bankcards.service.UserService;
 import java.io.UnsupportedEncodingException;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +26,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -157,6 +162,85 @@ class AdminUserControllerTest {
 
     assertThat(result).hasStatus(400);
     assertThat(body(result).get("code").asString()).isEqualTo("request.malformed");
+  }
+
+  @Test
+  void theListIsTheFirstPageOfTwentyByNameThenIdentifier() {
+    PageRequest asked =
+        PageRequest.of(0, 20, Sort.by(Sort.Order.asc("username"), Sort.Order.asc("id")));
+    given(service.users(null, null, null, asked))
+        .willReturn(new PageImpl<>(List.of(anna), asked, 21));
+
+    MvcTestResult result = list("");
+
+    assertThat(result).hasStatusOk().hasContentType(MediaType.APPLICATION_JSON);
+    JsonNode page = body(result);
+    assertThat(page.propertyNames()).containsExactly("content", "page");
+    assertThat(page.get("content").size()).isOne();
+    assertUser(page.get("content").get(0));
+    assertThat(page.get("page").propertyNames())
+        .containsExactly("number", "size", "totalElements", "totalPages");
+    assertThat(page.at("/page/totalElements").asLong()).isEqualTo(21);
+    assertThat(page.at("/page/totalPages").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  void theFiltersTheSortAndThePageAreRead() {
+    PageRequest asked =
+        PageRequest.of(
+            2,
+            5,
+            Sort.by(
+                Sort.Order.desc("registeredAt"), Sort.Order.asc("username"), Sort.Order.asc("id")));
+    given(service.users(Role.ADMIN, UserStatus.SUSPENDED, new Username.Prefix("an"), asked))
+        .willReturn(new PageImpl<>(List.of(), asked, 0));
+
+    MvcTestResult result =
+        list(
+            "?role=ADMIN&status=SUSPENDED&username=AN&page=2&size=5"
+                + "&sort=registeredAt,desc&sort=username");
+
+    assertThat(result).hasStatusOk();
+    assertThat(body(result).get("content").size()).isZero();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "sort=passwordHash | sort | field.out_of_range",
+        "sort=username,sideways | sort | field.out_of_range",
+        "size=101 | size | field.out_of_range",
+        "size=0 | size | field.out_of_range",
+        "page=-1 | page | field.out_of_range",
+        "page=21474837 | page | field.out_of_range",
+        "username=%C3%A4 | username | username.invalid"
+      })
+  void aParameterOutOfItsRangeIsNamed(String query, String field, String code) {
+    MvcTestResult result = list("?" + query);
+
+    assertThat(result).hasStatus(400);
+    JsonNode problem = body(result);
+    assertThat(problem.get("code").asString()).isEqualTo("request.invalid");
+    assertThat(problem.get("errors").size()).isOne();
+    assertThat(problem.at("/errors/0/field").asString()).isEqualTo(field);
+    assertThat(problem.at("/errors/0/code").asString()).isEqualTo(code);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"role=admin", "status=GONE", "page=abc", "size=1.5"})
+  void aParameterThatCannotBeReadIsMalformed(String query) {
+    MvcTestResult result = list("?" + query);
+
+    assertThat(result).hasStatus(400);
+    assertThat(body(result).get("code").asString()).isEqualTo("request.malformed");
+  }
+
+  private MvcTestResult list(String query) {
+    return mvc.get()
+        .uri(USERS + query)
+        .header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN)
+        .exchange();
   }
 
   private void assertUser(JsonNode user) {

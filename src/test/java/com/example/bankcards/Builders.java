@@ -54,6 +54,7 @@ public final class Builders {
     private Username username = new Username("user" + SEQUENCE.incrementAndGet());
     private Role role = Role.USER;
     private PasswordHash passwordHash = new PasswordHash("{bcrypt}$2a$12$abcdefghijklmnopqrstuv");
+    private Instant registeredAt = NOW;
 
     private UserBuilder() {}
 
@@ -74,8 +75,14 @@ public final class Builders {
       return this;
     }
 
+    public UserBuilder registeredAt(Instant registeredAt) {
+      this.registeredAt = registeredAt;
+      return this;
+    }
+
     public User build() {
-      return User.register(new UserId(UUID.randomUUID()), username, passwordHash, role, NOW);
+      return User.register(
+          new UserId(UUID.randomUUID()), username, passwordHash, role, registeredAt);
     }
   }
 

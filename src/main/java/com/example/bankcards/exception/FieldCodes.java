@@ -14,6 +14,10 @@ final class FieldCodes {
   private static final Map<String, FieldCode> BY_CONSTRAINT =
       Map.of(
           "NotNull", FieldCode.of(ErrorCode.FIELD_REQUIRED),
+          "Min", FieldCode.of(ErrorCode.FIELD_OUT_OF_RANGE),
+          "Max", FieldCode.of(ErrorCode.FIELD_OUT_OF_RANGE),
+          "ValidSort", FieldCode.of(ErrorCode.FIELD_OUT_OF_RANGE),
+          "ValidUsernamePrefix", FieldCode.of(DomainCode.USERNAME_INVALID),
           "ValidIdentifier", FieldCode.of(DomainCode.IDENTIFIER_INVALID),
           "ValidUsername", FieldCode.of(DomainCode.USERNAME_INVALID),
           "ValidPassword", FieldCode.of(DomainCode.PASSWORD_INVALID));

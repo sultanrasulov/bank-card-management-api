@@ -168,7 +168,10 @@ class OpenApiIT {
 
     assertThat(names).isNotEmpty();
     for (String name : names) {
-      Class<?> response = Class.forName("com.example.bankcards.dto." + name);
+      // springdoc names a generic schema by its record and then its type argument:
+      // PageResponseUserResponse is a PageResponse of UserResponse.
+      String record = name.substring(0, name.indexOf("Response") + "Response".length());
+      Class<?> response = Class.forName("com.example.bankcards.dto." + record);
       for (RecordComponent component : response.getRecordComponents()) {
         JsonNode type = schemas.at("/" + name + "/properties/" + component.getName() + "/type");
         boolean listsNull =
@@ -178,6 +181,25 @@ class OpenApiIT {
             .isEqualTo(component.getAnnotatedType().isAnnotationPresent(Nullable.class));
       }
     }
+  }
+
+  @Test
+  void noParameterListsNull() throws Exception {
+    List<String> nullable =
+        specification()
+            .at("/paths")
+            .valueStream()
+            .flatMap(JsonNode::valueStream)
+            .flatMap(operation -> operation.path("parameters").valueStream())
+            .filter(parameter ->
+                parameter
+                    .at("/schema/type")
+                    .valueStream()
+                    .anyMatch(type -> type.asString().equals("null")))
+            .map(parameter -> parameter.get("name").asString())
+            .toList();
+
+    assertThat(nullable).isEmpty();
   }
 
   @Test

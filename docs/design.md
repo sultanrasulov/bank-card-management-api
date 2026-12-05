@@ -697,7 +697,7 @@ A cardholder sees no employee's identifier: the requester is the cardholder, and
 
 ### 4.3 Lists
 
-- **Paging:** `page` from 0, `size` from 1 to 100, default 20. A value out of range is 400, naming the parameter; it is never clamped silently.
+- **Paging:** `page` from 0 to 21 474 836, `size` from 1 to 100, default 20. A value out of range is 400, naming the parameter; it is never clamped silently. The upper bound of `page` keeps a page's offset, `page` × `size`, within the 32-bit integer JPA takes (#179).
 - **Sorting:** `sort=property,asc|desc`, repeatable, from the list's allowed properties only; any other property is 400. Every sort ends with `id`, so a page boundary is stable when sort keys tie.
 - **Response:** a record of its own, `{ "content": [...], "page": { "number", "size", "totalElements", "totalPages" } }`, so the JSON does not depend on the classes of Spring Data.
 
@@ -1607,3 +1607,4 @@ Each decision records why. A change to a decision the repository already holds u
 | 176 | Response contract | *Changed* §8.2, for #106: every property of a response is required, and one that may be null lists "null" among its types; a 401 documents `WWW-Authenticate` | A generated client reads a property the service always writes as present, not as optional; RFC 9110 §11.6.1 requires the challenge on every 401, and the specification states what the service sends |
 | 177 | Faults spend no attempt | *Changed* §5.6, for #170: a login that ends in a fault of the service gives both its reservations back | The throttle counts guesses, and a fault checks no password; a user who retries through an outage would otherwise find their address refused for a window after it ends |
 | 178 | Throttled login reason | *Changed* §7.3, for #163: `login.throttled` names the key that refused, `pair` or `address` | The log tells a guess at one account from a sweep of many usernames from one address, as `token.refused` tells its reasons apart |
+| 179 | Page bound | *Changed* §4.3, for #68: `page` is at most 21 474 836 | JPA takes a page's offset, `page` × `size`, as a 32-bit integer, so a larger page answered 500; one bound for every size can be stated in the specification, which a bound on the product could not |

@@ -7,13 +7,21 @@ import com.example.bankcards.entity.PasswordHash;
 import com.example.bankcards.entity.Role;
 import com.example.bankcards.entity.User;
 import com.example.bankcards.entity.UserId;
+import com.example.bankcards.entity.UserStatus;
 import com.example.bankcards.entity.Username;
 import com.example.bankcards.repository.UserRepository;
+import com.example.bankcards.repository.UserSpecifications;
 import com.example.bankcards.util.UuidV7Generator;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,6 +74,26 @@ public class UserService {
   @Transactional(readOnly = true)
   public User user(UserId id) {
     return users.findById(id).orElseThrow(() -> new DomainException(DomainCode.USER_NOT_FOUND));
+  }
+
+  /** A page of users, narrowed by each filter given. */
+  @Transactional(readOnly = true)
+  public Page<User> users(
+      @Nullable Role role,
+      @Nullable UserStatus status,
+      Username.@Nullable Prefix usernamePrefix,
+      Pageable pageable) {
+    List<Specification<User>> filters = new ArrayList<>();
+    if (role != null) {
+      filters.add(UserSpecifications.hasRole(role));
+    }
+    if (status != null) {
+      filters.add(UserSpecifications.hasStatus(status));
+    }
+    if (usernamePrefix != null) {
+      filters.add(UserSpecifications.usernameStartsWith(usernamePrefix));
+    }
+    return users.findAll(Specification.allOf(filters), pageable);
   }
 
   private User save(Username username, Password password, Role role) {
